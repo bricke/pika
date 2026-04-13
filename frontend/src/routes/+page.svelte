@@ -27,11 +27,23 @@
 	let settingsSaved = $state(false);
 
 	// Project & documents
+	let allProjects = $state([]);
 	let project = $state(null);
 	let projectName = $state('');
 	let documents = $state([]);
 	let currentDoc = $state(null);
 	let saveTimer = null;
+
+	// Project switcher menu
+	let projectMenuOpen = $state(false);
+	let projectMenuPos = $state({ x: 0, y: 0, width: 0 });
+	let newProjectName = $state('');
+	let creatingProject = $state(false);
+	let newProjectInputEl = $state(null);
+
+	$effect(() => {
+		if (creatingProject && newProjectInputEl) newProjectInputEl.focus();
+	});
 
 	let chapters = $derived(documents.filter(d => d.type === 'chapter'));
 	let characters = $derived(documents.filter(d => d.type === 'character'));
@@ -67,27 +79,28 @@
 		if (s) Object.assign(settings, s);
 
 		// Load or create default project
-		const projects = await api.listProjects().catch(() => []);
-		let proj;
+		let projects = await api.listProjects().catch(() => []);
 		if (projects.length === 0) {
-			proj = await api.createProject({ name: 'My Project' });
-		} else {
-			proj = projects[0];
+			const proj = await api.createProject({ name: 'My Project' });
+			projects = [proj];
 		}
-		project = proj;
-		projectName = proj.name;
+		allProjects = projects;
+		project = projects[0];
+		projectName = projects[0].name;
 
 		// Load documents and open first chapter
 		const docs = await api.listDocuments(project.id).catch(() => []);
 		documents = docs;
 
 		const firstChapter = docs.find(d => d.type === 'chapter');
-		if (firstChapter) {
-			await loadDocument(firstChapter);
-		}
+		if (firstChapter) await loadDocument(firstChapter);
 
 		document.addEventListener('selectionchange', onSelectionChange);
-		return () => document.removeEventListener('selectionchange', onSelectionChange);
+		document.addEventListener('click', onClickOutside);
+		return () => {
+			document.removeEventListener('selectionchange', onSelectionChange);
+			document.removeEventListener('click', onClickOutside);
+		};
 	});
 
 	// --- Panel ---
@@ -95,6 +108,64 @@
 	function togglePanel() { panelExpanded = !panelExpanded; }
 	function toggleChat() { chatExpanded = !chatExpanded; }
 	function openSettings() { view = 'settings'; }
+
+	function onClickOutside(e) {
+		if (projectMenuOpen && !e.target.closest('.project-menu') && !e.target.closest('.panel-title-btn')) {
+			projectMenuOpen = false;
+			creatingProject = false;
+			newProjectName = '';
+		}
+	}
+
+	function toggleProjectMenu(e) {
+		if (projectMenuOpen) {
+			projectMenuOpen = false;
+			creatingProject = false;
+			newProjectName = '';
+			return;
+		}
+		const rect = e.currentTarget.getBoundingClientRect();
+		projectMenuPos = { x: rect.left, y: rect.bottom + 4, width: Math.max(rect.width, 200) };
+		projectMenuOpen = true;
+	}
+
+	async function switchProject(proj) {
+		if (proj.id === project?.id) { projectMenuOpen = false; return; }
+		await saveCurrentDoc();
+		project = proj;
+		projectName = proj.name;
+		projectMenuOpen = false;
+		creatingProject = false;
+		const docs = await api.listDocuments(proj.id).catch(() => []);
+		documents = docs;
+		currentDoc = null;
+		if (editorEl) editorEl.innerText = '';
+		const first = docs.find(d => d.type === 'chapter');
+		if (first) await loadDocument(first);
+	}
+
+	async function createProject() {
+		const name = newProjectName.trim();
+		if (!name) return;
+		const proj = await api.createProject({ name });
+		allProjects = [...allProjects, proj];
+		newProjectName = '';
+		creatingProject = false;
+		await switchProject(proj);
+	}
+
+	async function deleteProject(id) {
+		if (!confirm('Delete this project and all its documents? This cannot be undone.')) return;
+		await api.deleteProject(id);
+		allProjects = allProjects.filter(p => p.id !== id);
+		if (project?.id === id) {
+			if (allProjects.length === 0) {
+				const proj = await api.createProject({ name: 'My Project' });
+				allProjects = [proj];
+			}
+			await switchProject(allProjects[0]);
+		}
+	}
 
 	// --- Settings ---
 
@@ -409,6 +480,36 @@
 	</div>
 {/if}
 
+<!-- Project switcher menu -->
+{#if projectMenuOpen}
+	<div class="project-menu" style="left: {projectMenuPos.x}px; top: {projectMenuPos.y}px; min-width: {projectMenuPos.width}px">
+		{#each allProjects as p (p.id)}
+			<div class="project-menu-item" class:active={p.id === project?.id} onclick={() => switchProject(p)}>
+				<span class="project-menu-name">{p.name}</span>
+				<button class="project-menu-delete" title="Delete project" onclick={(e) => { e.stopPropagation(); deleteProject(p.id); }}>×</button>
+			</div>
+		{/each}
+		<div class="project-menu-divider"></div>
+		{#if creatingProject}
+			<div class="project-menu-create">
+				<input
+					class="project-menu-input"
+					type="text"
+					placeholder="Project name"
+					bind:value={newProjectName}
+					bind:this={newProjectInputEl}
+					onkeydown={(e) => { if (e.key === 'Enter') createProject(); if (e.key === 'Escape') { creatingProject = false; newProjectName = ''; } }}
+				/>
+				<button class="project-menu-create-btn" onclick={createProject}>Create</button>
+			</div>
+		{:else}
+			<div class="project-menu-item project-menu-item--new" onclick={() => creatingProject = true}>
+				+ New project
+			</div>
+		{/if}
+	</div>
+{/if}
+
 <!-- Generating indicator (continuation only) -->
 {#if completing}
 	<div class="generating">
@@ -427,7 +528,12 @@
 			{#if panelExpanded}
 				<div class="panel-content">
 					<div class="panel-header">
-						<span class="panel-title">{project?.name ?? '…'}</span>
+						<button class="panel-title-btn" onclick={toggleProjectMenu}>
+							<span class="panel-title-name">{project?.name ?? '…'}</span>
+							<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;opacity:0.5">
+								<polyline points="6 9 12 15 18 9"/>
+							</svg>
+						</button>
 						<button class="panel-toggle" onclick={togglePanel} title="Collapse panel">
 							{@render iconCollapse()}
 						</button>
@@ -1009,14 +1115,6 @@
 		gap: 8px;
 	}
 
-	.panel-title {
-		font-size: 0.875rem;
-		font-weight: 600;
-		color: var(--text);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
 
 	.panel-toggle {
 		display: flex;
@@ -1298,5 +1396,129 @@
 	@keyframes thinking-bounce {
 		0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
 		40% { transform: translateY(-5px); opacity: 1; }
+	}
+
+	/* Panel title button */
+	.panel-title-btn {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		flex: 1;
+		overflow: hidden;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text);
+		font-family: var(--font-ui);
+		font-size: 0.875rem;
+		font-weight: 600;
+		padding: 4px 6px;
+		border-radius: 4px;
+		text-align: left;
+		transition: background 0.15s;
+		min-width: 0;
+	}
+
+	.panel-title-btn:hover { background: var(--border); }
+
+	.panel-title-name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		flex: 1;
+	}
+
+	/* Project switcher dropdown */
+	.project-menu {
+		position: fixed;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+		z-index: 200;
+		overflow: hidden;
+		padding: 4px 0;
+	}
+
+	.project-menu-item {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 8px 12px;
+		font-size: 0.875rem;
+		cursor: pointer;
+		color: var(--text);
+		font-family: var(--font-ui);
+		transition: background 0.15s;
+	}
+
+	.project-menu-item:hover { background: var(--border); }
+	.project-menu-item.active { font-weight: 600; }
+
+	.project-menu-name {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.project-menu-delete {
+		display: none;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		font-size: 1rem;
+		line-height: 1;
+		padding: 0 2px;
+		border-radius: 3px;
+		flex-shrink: 0;
+		transition: color 0.15s;
+	}
+
+	.project-menu-item:hover .project-menu-delete { display: block; }
+	.project-menu-delete:hover { color: var(--text); }
+
+	.project-menu-divider {
+		height: 1px;
+		background: var(--border);
+		margin: 4px 0;
+	}
+
+	.project-menu-item--new {
+		color: var(--text-muted);
+		font-size: 0.8rem;
+	}
+
+	.project-menu-create {
+		display: flex;
+		gap: 6px;
+		padding: 6px 10px;
+	}
+
+	.project-menu-input {
+		flex: 1;
+		padding: 5px 8px;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--bg);
+		color: var(--text);
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+		outline: none;
+	}
+
+	.project-menu-input:focus { border-color: var(--accent); }
+
+	.project-menu-create-btn {
+		padding: 5px 10px;
+		background: var(--accent);
+		color: white;
+		border: none;
+		border-radius: 4px;
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+		cursor: pointer;
+		white-space: nowrap;
 	}
 </style>

@@ -70,6 +70,15 @@ func (w *Workspace) Delete(relPath string) error {
 	return nil
 }
 
+func (w *Workspace) DeleteProject(projectID int64) error {
+	dir := filepath.Join(w.Root, fmt.Sprintf("%d", projectID))
+	err := os.RemoveAll(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete project dir: %w", err)
+	}
+	return nil
+}
+
 func (w *Workspace) abs(relPath string) string {
 	return filepath.Join(w.Root, relPath)
 }

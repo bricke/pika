@@ -129,5 +129,6 @@ func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err, http.StatusInternalServerError)
 		return
 	}
+	_ = a.ws.DeleteProject(id)
 	w.WriteHeader(http.StatusNoContent)
 }
