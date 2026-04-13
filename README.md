@@ -25,29 +25,33 @@ The AI assists — it never drives. You stay in control of your text at all time
 
 ## Getting Started
 
-### Backend
-
 ```bash
-cd backend
-go run ./cmd/pika
+./start.sh
 ```
 
-Flags:
+Then open [http://localhost:5173](http://localhost:5173). Ctrl+C stops both processes.
+
+Backend flags pass through:
+
+```bash
+./start.sh -addr :9090 -workspace ~/writing
+```
+
 | Flag | Default | Description |
 |---|---|---|
 | `-addr` | `:8080` | Listen address |
 | `-db` | `pika.db` | SQLite database path |
 | `-workspace` | `~/pika/projects` | Directory for `.md` files |
 
-### Frontend
+### Manual start
 
 ```bash
-cd frontend
-npm install
-npm run dev
-```
+# Backend
+cd backend && go run ./cmd/pika
 
-Open [http://localhost:5173](http://localhost:5173).
+# Frontend (separate terminal)
+cd frontend && npm install && npm run dev
+```
 
 ## Configuration
 
