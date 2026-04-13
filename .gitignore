@@ -1,0 +1,21 @@
+# Database
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Go binaries
+backend/pika
+backend/bin/
+
+# Frontend
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/
+
+# Workspace data
+pika/
+
+# OS
+.DS_Store
+Thumbs.db

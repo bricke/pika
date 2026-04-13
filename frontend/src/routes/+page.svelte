@@ -1,0 +1,1302 @@
+<script>
+	import { onMount } from 'svelte';
+	import { api, stream } from '$lib/api.js';
+
+	// Layout state
+	let panelExpanded = $state(true);
+	let chatExpanded = $state(false);
+	let view = $state('editor'); // 'editor' | 'settings'
+
+	// Global settings
+	let settings = $state({
+		editor_endpoint: '',
+		editor_model: '',
+		editor_api_key: '',
+		chat_endpoint: '',
+		chat_model: '',
+		chat_api_key: '',
+		theme: 'light',
+		storyline_context: 'medium',
+		editor_system_prompt: '',
+		complete_prompt: '',
+		rewrite_prompt: '',
+		expand_prompt: '',
+		summarize_prompt: '',
+		chat_system_prompt: '',
+	});
+	let settingsSaved = $state(false);
+
+	// Project & documents
+	let project = $state(null);
+	let projectName = $state('');
+	let documents = $state([]);
+	let currentDoc = $state(null);
+	let saveTimer = null;
+
+	let chapters = $derived(documents.filter(d => d.type === 'chapter'));
+	let characters = $derived(documents.filter(d => d.type === 'character'));
+	let storylines = $derived(documents.filter(d => d.type === 'storyline'));
+
+	// Editor
+	let editorEl = $state(null);
+	let completing = $state(false);
+
+	// Floating toolbar
+	let toolbar = $state({ visible: false, x: 0, y: 0 });
+	let abortController = null;
+
+	// Suggestion panel — savedRange kept outside $state to avoid Proxy wrapping DOM objects
+	let suggestion = $state({
+		visible: false,
+		x: 0,
+		y: 0,
+		width: 0,
+		text: '',
+		streaming: false,
+	});
+	let savedRange = null;
+
+	// Chat
+	let chatMessages = $state([]);
+	let chatInput = $state('');
+	let chatStreaming = $state(false);
+	let chatMessagesEl = $state(null);
+
+	onMount(async () => {
+		const s = await api.getSettings().catch(() => null);
+		if (s) Object.assign(settings, s);
+
+		// Load or create default project
+		const projects = await api.listProjects().catch(() => []);
+		let proj;
+		if (projects.length === 0) {
+			proj = await api.createProject({ name: 'My Project' });
+		} else {
+			proj = projects[0];
+		}
+		project = proj;
+		projectName = proj.name;
+
+		// Load documents and open first chapter
+		const docs = await api.listDocuments(project.id).catch(() => []);
+		documents = docs;
+
+		const firstChapter = docs.find(d => d.type === 'chapter');
+		if (firstChapter) {
+			await loadDocument(firstChapter);
+		}
+
+		document.addEventListener('selectionchange', onSelectionChange);
+		return () => document.removeEventListener('selectionchange', onSelectionChange);
+	});
+
+	// --- Panel ---
+
+	function togglePanel() { panelExpanded = !panelExpanded; }
+	function toggleChat() { chatExpanded = !chatExpanded; }
+	function openSettings() { view = 'settings'; }
+
+	// --- Settings ---
+
+	async function saveSettings() {
+		await Promise.all([
+			api.saveSettings(settings),
+			project && api.updateProject(project.id, { ...project, name: projectName }),
+		]);
+		if (project) { project = { ...project, name: projectName }; }
+		settingsSaved = true;
+		setTimeout(() => settingsSaved = false, 2000);
+	}
+
+	// --- Document management ---
+
+	async function loadDocument(doc) {
+		const full = await api.getDocument(doc.id);
+		currentDoc = full;
+		view = 'editor';
+		if (editorEl) editorEl.innerText = full.content ?? '';
+	}
+
+	async function openDocument(doc) {
+		await saveCurrentDoc();
+		await loadDocument(doc);
+	}
+
+	async function saveCurrentDoc() {
+		if (!currentDoc || !editorEl) return;
+		clearTimeout(saveTimer);
+		saveTimer = null;
+		const content = editorEl.innerText;
+
+		let title = currentDoc.title;
+		if (currentDoc.type === 'character') {
+			const firstLine = content.split('\n').find(l => l.trim());
+			if (firstLine) title = firstLine.trim().slice(0, 80);
+		}
+
+		await api.updateDocument(currentDoc.id, { ...currentDoc, title, content }).catch(() => {});
+
+		if (title !== currentDoc.title) {
+			currentDoc = { ...currentDoc, title };
+			documents = documents.map(d => d.id === currentDoc.id ? { ...d, title } : d);
+		}
+	}
+
+	function handleEditorInput() {
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(saveCurrentDoc, 1500);
+	}
+
+	async function createChapter() {
+		const n = chapters.length + 1;
+		const doc = await api.createDocument(project.id, { type: 'chapter', title: `Chapter ${n}` });
+		documents = [...documents, doc];
+		await openDocument(doc);
+	}
+
+	async function createStoryline() {
+		const n = storylines.length + 1;
+		const title = n === 1 ? 'Storyline' : `Storyline ${n}`;
+		const doc = await api.createDocument(project.id, { type: 'storyline', title });
+		documents = [...documents, doc];
+		await openDocument(doc);
+	}
+
+	async function createCharacter() {
+		const doc = await api.createDocument(project.id, { type: 'character', title: 'New Character' });
+		documents = [...documents, doc];
+		await openDocument(doc);
+	}
+
+	async function deleteDocument(id) {
+		if (!confirm('Delete this document?')) return;
+		await api.deleteDocument(id);
+		documents = documents.filter(d => d.id !== id);
+		if (currentDoc?.id === id) {
+			const next = documents.find(d => d.type === 'chapter') ?? documents[0] ?? null;
+			if (next) await loadDocument(next);
+			else { currentDoc = null; if (editorEl) editorEl.innerText = ''; }
+		}
+	}
+
+	// --- Editor keybinding ---
+
+	function handleKeydown(e) {
+		if (e.key === 'Enter' && e.ctrlKey) {
+			e.preventDefault();
+			triggerComplete();
+		}
+	}
+
+	async function triggerComplete() {
+		if (completing || !editorEl) return;
+		completing = true;
+		abortController = new AbortController();
+
+		const { before, after } = getEditorContext();
+		const range = getInsertionRange();
+
+		try {
+			await stream('/inference/complete', { project_id: project?.id ?? 0, before, after },
+				(token) => insertToken(range, token),
+				abortController.signal);
+		} catch (e) {
+			if (e.name !== 'AbortError') console.error(e);
+		} finally {
+			completing = false;
+			abortController = null;
+		}
+	}
+
+	// --- Floating toolbar ---
+
+	function onSelectionChange() {
+		if (suggestion.visible) return;
+		const sel = window.getSelection();
+		if (!sel || sel.isCollapsed || !editorEl?.contains(sel.anchorNode)) {
+			toolbar.visible = false;
+			return;
+		}
+		const rect = sel.getRangeAt(0).getBoundingClientRect();
+		toolbar = {
+			visible: true,
+			x: rect.left + rect.width / 2,
+			y: rect.top - 8,
+		};
+	}
+
+	async function doAction(action) {
+		if (suggestion.visible) return;
+		const sel = window.getSelection();
+		if (!sel || sel.isCollapsed) return;
+
+		const selectionText = sel.toString();
+		const { before, after } = getEditorContext();
+		const selRect = sel.getRangeAt(0).getBoundingClientRect();
+		const editorRect = editorEl.getBoundingClientRect();
+
+		toolbar.visible = false;
+		savedRange = sel.getRangeAt(0).cloneRange();
+		suggestion = {
+			visible: true,
+			x: editorRect.left,
+			y: selRect.bottom + 8,
+			width: editorRect.width,
+			text: '',
+			streaming: true,
+		};
+
+		abortController = new AbortController();
+		try {
+			await stream('/inference/action', { project_id: project?.id ?? 0, action, selection: selectionText, before, after },
+				(token) => { suggestion.text += token; },
+				abortController.signal);
+		} catch (e) {
+			if (e.name !== 'AbortError') console.error(e);
+		} finally {
+			suggestion.streaming = false;
+			abortController = null;
+		}
+	}
+
+	function acceptSuggestion() {
+		if (!savedRange) return;
+		savedRange.deleteContents();
+		savedRange.insertNode(document.createTextNode(suggestion.text));
+		savedRange.collapse(false);
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(savedRange);
+		discardSuggestion();
+	}
+
+	function discardSuggestion() {
+		abortController?.abort();
+		savedRange = null;
+		suggestion = { visible: false, x: 0, y: 0, width: 0, text: '', streaming: false };
+	}
+
+	function stopGeneration() {
+		abortController?.abort();
+	}
+
+	// --- Chat ---
+
+	async function sendChat() {
+		const text = chatInput.trim();
+		if (!text || chatStreaming) return;
+
+		chatMessages = [...chatMessages, { role: 'user', content: text }];
+		chatInput = '';
+		chatStreaming = true;
+
+		const assistantIdx = chatMessages.length;
+		chatMessages = [...chatMessages, { role: 'assistant', content: '' }];
+
+		let content = '';
+		abortController = new AbortController();
+		try {
+			await stream('/inference/chat',
+				{ project_id: project?.id ?? 0, messages: chatMessages.slice(0, assistantIdx) },
+				(token) => {
+					content += token;
+					chatMessages = chatMessages.map((m, i) =>
+						i === assistantIdx ? { ...m, content } : m
+					);
+					chatMessagesEl?.scrollTo({ top: chatMessagesEl.scrollHeight });
+				},
+				abortController.signal);
+		} catch (e) {
+			if (e.name !== 'AbortError') console.error(e);
+		} finally {
+			chatStreaming = false;
+			abortController = null;
+		}
+	}
+
+	function handleChatKeydown(e) {
+		if (e.key === 'Enter' && !e.shiftKey) {
+			e.preventDefault();
+			sendChat();
+		}
+	}
+
+	// --- Helpers ---
+
+	function getEditorContext() {
+		const sel = window.getSelection();
+		if (!sel?.rangeCount || !editorEl) return { before: '', after: '' };
+		const range = sel.getRangeAt(0);
+
+		const pre = document.createRange();
+		pre.selectNodeContents(editorEl);
+		pre.setEnd(range.startContainer, range.startOffset);
+
+		const post = document.createRange();
+		post.selectNodeContents(editorEl);
+		post.setStart(range.endContainer, range.endOffset);
+
+		return { before: pre.toString(), after: post.toString() };
+	}
+
+	function getInsertionRange() {
+		const sel = window.getSelection();
+		if (!sel?.rangeCount) return null;
+		const range = sel.getRangeAt(0).cloneRange();
+		range.collapse(true);
+		return range;
+	}
+
+	function insertToken(range, token) {
+		if (!range) return;
+		const node = document.createTextNode(token);
+		range.insertNode(node);
+		range.setStartAfter(node);
+		range.setEndAfter(node);
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+	}
+</script>
+
+{#snippet iconCollapse()}
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+	<polyline points="9 18 15 12 9 6"/>
+</svg>
+{/snippet}
+
+{#snippet iconExpand()}
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+	<polyline points="15 18 9 12 15 6"/>
+</svg>
+{/snippet}
+
+{#snippet iconChat()}
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+	<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+</svg>
+{/snippet}
+
+<!-- Floating toolbar (fixed, appears above selection) -->
+{#if toolbar.visible}
+	<div class="toolbar" style="left: {toolbar.x}px; top: {toolbar.y}px">
+		<button class="toolbar-btn" onclick={() => doAction('rewrite')}>Rewrite</button>
+		<button class="toolbar-btn" onclick={() => doAction('expand')}>Expand</button>
+		<button class="toolbar-btn" onclick={() => doAction('summarize')}>Summarize</button>
+		<span class="toolbar-sep"></span>
+		<button class="toolbar-btn" onclick={triggerComplete}>Continue</button>
+	</div>
+{/if}
+
+<!-- Suggestion panel (fixed, appears below selection) -->
+{#if suggestion.visible}
+	<div class="suggestion" style="left: {suggestion.x}px; top: {suggestion.y}px; width: {suggestion.width}px">
+		<div class="suggestion-text">
+			{#if suggestion.streaming && suggestion.text === ''}
+				<span class="thinking"><span></span><span></span><span></span></span>
+			{:else}
+				{suggestion.text}{#if suggestion.streaming}<span class="suggestion-cursor">▍</span>{/if}
+			{/if}
+		</div>
+		<div class="suggestion-actions">
+			<button class="suggestion-btn suggestion-btn--accept" onclick={acceptSuggestion} disabled={suggestion.streaming}>
+				Accept
+			</button>
+			<button class="suggestion-btn suggestion-btn--discard" onclick={discardSuggestion}>
+				Discard
+			</button>
+		</div>
+	</div>
+{/if}
+
+<!-- Generating indicator (continuation only) -->
+{#if completing}
+	<div class="generating">
+		<span>Generating…</span>
+		<button onclick={stopGeneration}>Stop</button>
+	</div>
+{/if}
+
+<div class="app">
+	<div
+		class="workspace"
+		style="bottom: {chatExpanded ? 'var(--chat-height)' : 'var(--chat-bar-height)'}"
+	>
+		<!-- Left panel -->
+		<aside class="left-panel" class:expanded={panelExpanded}>
+			{#if panelExpanded}
+				<div class="panel-content">
+					<div class="panel-header">
+						<span class="panel-title">{project?.name ?? '…'}</span>
+						<button class="panel-toggle" onclick={togglePanel} title="Collapse panel">
+							{@render iconCollapse()}
+						</button>
+					</div>
+
+					<div class="panel-section">
+						<div class="panel-section-header">
+							<span>Storyline</span>
+							<button class="btn-icon" title="New storyline" onclick={createStoryline}>+</button>
+						</div>
+						{#if storylines.length === 0}
+							<p class="panel-empty">No storylines yet</p>
+						{:else}
+							<ul class="nav-list">
+								{#each storylines as s (s.id)}
+									<li
+										class="nav-item nav-item--deletable"
+										class:active={currentDoc?.id === s.id}
+										onclick={() => openDocument(s)}
+									>
+										<span class="nav-item-label">{s.title}</span>
+										<button
+											class="nav-item-delete"
+											title="Delete"
+											onclick={(e) => { e.stopPropagation(); deleteDocument(s.id); }}
+										>×</button>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+
+					<div class="panel-section panel-section--grow">
+						<div class="panel-section-header">
+							<span>Chapters</span>
+							<button class="btn-icon" title="New chapter" onclick={createChapter}>+</button>
+						</div>
+						<ul class="nav-list nav-list--scroll">
+							{#each chapters as ch (ch.id)}
+								<li
+									class="nav-item nav-item--deletable"
+									class:active={currentDoc?.id === ch.id}
+									onclick={() => openDocument(ch)}
+								>
+									<span class="nav-item-label">{ch.title}</span>
+									<button
+										class="nav-item-delete"
+										title="Delete"
+										onclick={(e) => { e.stopPropagation(); deleteDocument(ch.id); }}
+									>×</button>
+								</li>
+							{/each}
+							{#if chapters.length === 0}
+								<li class="panel-empty">No chapters yet</li>
+							{/if}
+						</ul>
+					</div>
+
+					<div class="panel-section">
+						<div class="panel-section-header">
+							<span>Characters</span>
+							<button class="btn-icon" title="New character" onclick={createCharacter}>+</button>
+						</div>
+						{#if characters.length === 0}
+							<p class="panel-empty">No characters yet</p>
+						{:else}
+							<ul class="nav-list">
+								{#each characters as ch (ch.id)}
+									<li
+										class="nav-item nav-item--deletable"
+										class:active={currentDoc?.id === ch.id}
+										onclick={() => openDocument(ch)}
+									>
+										<span class="nav-item-label">{ch.title}</span>
+										<button
+											class="nav-item-delete"
+											title="Delete"
+											onclick={(e) => { e.stopPropagation(); deleteDocument(ch.id); }}
+										>×</button>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+
+					<div class="panel-section panel-section--bottom">
+						<div class="panel-section-header"><span>Settings</span></div>
+						<ul class="nav-list">
+							<li class="nav-item" class:active={view === 'settings'} onclick={openSettings}>
+								Global Settings
+							</li>
+						</ul>
+					</div>
+				</div>
+			{:else}
+				<button class="panel-toggle panel-toggle--collapsed" onclick={togglePanel} title="Expand panel">
+					{@render iconExpand()}
+				</button>
+			{/if}
+		</aside>
+
+		<!-- Main area -->
+		<div class="editor-area">
+			<!-- Editor: always in DOM so content persists when switching to settings -->
+			<div
+				class="editor"
+				style="display: {view === 'editor' ? '' : 'none'}"
+				contenteditable="true"
+				spellcheck="true"
+				data-placeholder="Start writing… (Ctrl+Enter to continue)"
+				bind:this={editorEl}
+				onkeydown={handleKeydown}
+				oninput={handleEditorInput}
+			></div>
+
+			{#if view === 'settings'}
+				<div class="settings">
+					<div class="settings-header">
+						<h2 class="settings-title">Global Settings</h2>
+						<button class="settings-close" onclick={() => view = 'editor'} title="Back to editor">
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+							</svg>
+						</button>
+					</div>
+
+					<div class="settings-group">
+						<label class="settings-label" for="project-name">Project name</label>
+						<input id="project-name" class="settings-input" type="text" bind:value={projectName} />
+					</div>
+
+					<div class="settings-group">
+						<label class="settings-label" for="context-size">Storyline context</label>
+						<select id="context-size" class="settings-input settings-select" bind:value={settings.storyline_context}>
+							<option value="small">Small — 1k tokens</option>
+							<option value="medium">Medium — 2k tokens</option>
+							<option value="large">Large — 4k tokens</option>
+							<option value="full">Full document</option>
+						</select>
+					</div>
+
+					<div class="settings-group">
+						<label class="settings-label" for="theme">Theme</label>
+						<select id="theme" class="settings-input settings-select" bind:value={settings.theme}>
+							<option value="light">Light</option>
+							<option value="dark">Dark</option>
+						</select>
+					</div>
+
+					<div class="settings-group">
+						<div class="settings-label settings-label--section">Editor model</div>
+						<div class="settings-subgroup">
+							<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.editor_endpoint} />
+							<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.editor_model} />
+							<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.editor_api_key} />
+						</div>
+					</div>
+
+					<div class="settings-group">
+						<div class="settings-label settings-label--section">Chat model</div>
+						<div class="settings-subgroup">
+							<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.chat_endpoint} />
+							<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.chat_model} />
+							<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.chat_api_key} />
+						</div>
+					</div>
+
+					<div class="settings-group">
+						<div class="settings-label settings-label--section">Editor &amp; action prompts</div>
+						<p class="settings-hint">
+							Leave a field empty to use the built-in default. Use <code>&#123;&#123;variable&#125;&#125;</code> placeholders to control exactly where text is inserted. If any placeholder is present, only your template is sent — nothing is appended automatically.
+							<br/><strong>Continue:</strong> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code> &nbsp;
+							<strong>Actions:</strong> <code>&#123;&#123;selection&#125;&#125;</code> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code>
+						</p>
+						<div class="settings-subgroup">
+							<label class="settings-label" for="p-editor-system">Editor system prompt</label>
+							<textarea id="p-editor-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant. Continue the text naturally…" bind:value={settings.editor_system_prompt}></textarea>
+							<label class="settings-label" for="p-continue">Continue instruction</label>
+							<textarea id="p-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this text ends:" bind:value={settings.complete_prompt}></textarea>
+							<label class="settings-label" for="p-rewrite">Rewrite instruction</label>
+							<textarea id="p-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following passage, improving clarity and flow…" bind:value={settings.rewrite_prompt}></textarea>
+							<label class="settings-label" for="p-expand">Expand instruction</label>
+							<textarea id="p-expand" class="settings-input settings-textarea" placeholder="Expand the following passage with more detail…" bind:value={settings.expand_prompt}></textarea>
+							<label class="settings-label" for="p-summarize">Summarize instruction</label>
+							<textarea id="p-summarize" class="settings-input settings-textarea" placeholder="Summarize the following passage concisely…" bind:value={settings.summarize_prompt}></textarea>
+						</div>
+					</div>
+
+					<div class="settings-group">
+						<div class="settings-label settings-label--section">Chat prompts</div>
+						<div class="settings-subgroup">
+							<label class="settings-label" for="p-chat-system">Chat system prompt</label>
+							<textarea id="p-chat-system" class="settings-input settings-textarea" placeholder="You are a helpful research assistant." bind:value={settings.chat_system_prompt}></textarea>
+						</div>
+					</div>
+
+					<div class="settings-actions">
+						<button class="btn-save" onclick={saveSettings}>
+							{settingsSaved ? 'Saved' : 'Save'}
+						</button>
+					</div>
+				</div>
+			{/if}
+		</div>
+	</div>
+
+	<!-- Bottom chat panel -->
+	<div class="chat-panel" class:expanded={chatExpanded}>
+		<button class="chat-bar" onclick={toggleChat}>
+			<span class="chat-bar-icon">{@render iconChat()}</span>
+			<span class="chat-bar-label">Research</span>
+			<span class="chat-bar-chevron" style="transform: rotate({chatExpanded ? '0deg' : '180deg'})">
+				<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="18 15 12 9 6 15"/>
+				</svg>
+			</span>
+		</button>
+
+		{#if chatExpanded}
+			<div class="chat-content">
+				<div class="chat-messages" bind:this={chatMessagesEl}>
+					{#if chatMessages.length === 0}
+						<p class="chat-empty">Ask anything — this conversation won't affect your document.</p>
+					{:else}
+						{#each chatMessages as msg, i}
+							<div class="chat-msg chat-msg--{msg.role}">
+								<span class="chat-msg-role">{msg.role === 'user' ? 'You' : 'AI'}</span>
+								{#if chatStreaming && msg.role === 'assistant' && i === chatMessages.length - 1 && msg.content === ''}
+									<p class="chat-msg-content"><span class="thinking"><span></span><span></span><span></span></span></p>
+								{:else}
+									<p class="chat-msg-content">{msg.content}{#if chatStreaming && msg.role === 'assistant' && i === chatMessages.length - 1}<span class="suggestion-cursor">▍</span>{/if}</p>
+								{/if}
+							</div>
+						{/each}
+					{/if}
+				</div>
+				<div class="chat-input-row">
+					<input
+						class="chat-input"
+						type="text"
+						placeholder="Ask something…"
+						bind:value={chatInput}
+						onkeydown={handleChatKeydown}
+						disabled={chatStreaming}
+					/>
+					<button class="chat-send" onclick={sendChat} disabled={chatStreaming}>
+						{chatStreaming ? '…' : 'Send'}
+					</button>
+				</div>
+			</div>
+		{/if}
+	</div>
+</div>
+
+<style>
+	.app {
+		height: 100vh;
+		display: flex;
+		flex-direction: column;
+		position: relative;
+	}
+
+	/* Workspace */
+	.workspace {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		display: flex;
+		flex-direction: row;
+		transition: bottom 0.2s ease;
+		overflow: hidden;
+	}
+
+	/* Editor */
+	.editor-area {
+		flex: 1;
+		overflow-y: auto;
+		padding: 60px 20px;
+		display: flex;
+		justify-content: center;
+	}
+
+	.editor {
+		width: 100%;
+		max-width: 680px;
+		min-height: 100%;
+		font-family: var(--font-prose);
+		font-size: 1.125rem;
+		line-height: 1.8;
+		color: var(--text);
+		outline: none;
+		white-space: pre-wrap;
+	}
+
+	.editor:empty::before {
+		content: attr(data-placeholder);
+		color: var(--text-muted);
+		pointer-events: none;
+	}
+
+	/* Floating toolbar */
+	.toolbar {
+		position: fixed;
+		transform: translate(-50%, -100%);
+		display: flex;
+		gap: 2px;
+		background: var(--text);
+		border-radius: 6px;
+		padding: 4px;
+		z-index: 100;
+		box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+	}
+
+	.toolbar-btn {
+		background: none;
+		border: none;
+		color: var(--bg);
+		font-size: 0.8rem;
+		padding: 4px 10px;
+		border-radius: 4px;
+		cursor: pointer;
+		font-family: var(--font-ui);
+		transition: background 0.1s;
+	}
+
+	.toolbar-btn:hover {
+		background: rgba(255,255,255,0.15);
+	}
+
+	.toolbar-sep {
+		width: 1px;
+		background: rgba(255,255,255,0.2);
+		align-self: stretch;
+		margin: 2px 2px;
+	}
+
+	/* Suggestion panel */
+	.suggestion {
+		position: fixed;
+		background: var(--bg);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+		z-index: 100;
+		overflow: hidden;
+	}
+
+	.suggestion-text {
+		margin: 12px;
+		padding: 12px 14px;
+		font-family: var(--font-prose);
+		font-size: 1rem;
+		line-height: 1.7;
+		color: var(--text);
+		white-space: pre-wrap;
+		max-height: 260px;
+		overflow-y: auto;
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+
+	.suggestion-cursor {
+		display: inline-block;
+		animation: blink 1s step-end infinite;
+		color: var(--accent);
+	}
+
+	@keyframes blink {
+		0%, 100% { opacity: 1; }
+		50% { opacity: 0; }
+	}
+
+	.suggestion-actions {
+		display: flex;
+		gap: 8px;
+		padding: 10px 16px;
+		border-top: 1px solid var(--border);
+		background: var(--surface);
+	}
+
+	.suggestion-btn {
+		padding: 6px 16px;
+		border: none;
+		border-radius: 5px;
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+		cursor: pointer;
+		transition: opacity 0.15s;
+	}
+
+	.suggestion-btn:disabled {
+		opacity: 0.4;
+		cursor: default;
+	}
+
+	.suggestion-btn--accept {
+		background: var(--accent);
+		color: white;
+	}
+
+	.suggestion-btn--accept:hover:not(:disabled) { opacity: 0.85; }
+
+	.suggestion-btn--discard {
+		background: var(--border);
+		color: var(--text);
+	}
+
+	.suggestion-btn--discard:hover { opacity: 0.7; }
+
+	/* Generating indicator */
+	.generating {
+		position: fixed;
+		bottom: calc(var(--chat-bar-height) + 12px);
+		left: 50%;
+		transform: translateX(-50%);
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 20px;
+		padding: 6px 14px;
+		font-size: 0.8rem;
+		color: var(--text-muted);
+		z-index: 100;
+	}
+
+	.generating button {
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--accent);
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+		padding: 0;
+	}
+
+	/* Left panel */
+	.left-panel {
+		display: flex;
+		flex-direction: row;
+		border-right: 1px solid var(--border);
+		background: var(--surface);
+		width: 28px;
+		transition: width 0.2s ease;
+		flex-shrink: 0;
+		overflow: hidden;
+	}
+
+	.left-panel.expanded {
+		width: var(--panel-width);
+	}
+
+	.panel-content {
+		width: var(--panel-width);
+		flex-shrink: 0;
+		overflow: hidden;
+		padding: 16px 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 24px;
+	}
+
+	.panel-section {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.panel-section--grow {
+		flex: 1;
+		min-height: 0;
+	}
+
+	.panel-section--bottom {
+		flex-shrink: 0;
+	}
+
+	.panel-section-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: 0.7rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--text-muted);
+		padding: 0 10px;
+		margin-bottom: 2px;
+	}
+
+	.btn-icon {
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		font-size: 1.1rem;
+		line-height: 1;
+		padding: 2px 4px;
+		border-radius: 4px;
+		transition: color 0.15s, background 0.15s;
+	}
+
+	.btn-icon:hover {
+		color: var(--text);
+		background: var(--border);
+	}
+
+	.nav-list {
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	.nav-list--scroll {
+		overflow-y: auto;
+		flex: 1;
+		min-height: 0;
+	}
+
+	.nav-item {
+		padding: 7px 10px;
+		border-radius: 5px;
+		font-size: 0.875rem;
+		cursor: pointer;
+		color: var(--text);
+		transition: background 0.15s;
+	}
+
+	.nav-item:hover { background: var(--border); }
+	.nav-item.active { background: var(--border); font-weight: 500; }
+
+	.nav-item--deletable {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.nav-item-label {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.nav-item-delete {
+		display: none;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		font-size: 1rem;
+		line-height: 1;
+		padding: 0 2px;
+		border-radius: 3px;
+		flex-shrink: 0;
+		transition: color 0.15s;
+	}
+
+	.nav-item--deletable:hover .nav-item-delete { display: block; }
+	.nav-item-delete:hover { color: var(--text); }
+
+	.panel-empty {
+		font-size: 0.8rem;
+		color: var(--text-muted);
+		padding: 4px 10px;
+	}
+
+	.panel-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 12px 8px 12px 12px;
+		flex-shrink: 0;
+		border-bottom: 1px solid var(--border);
+		gap: 8px;
+	}
+
+	.panel-title {
+		font-size: 0.875rem;
+		font-weight: 600;
+		color: var(--text);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.panel-toggle {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 26px;
+		height: 26px;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		border-radius: 5px;
+		transition: color 0.15s, background 0.15s;
+	}
+
+	.panel-toggle:hover { color: var(--text); background: var(--border); }
+
+	.panel-toggle--collapsed {
+		width: 28px;
+		height: 28px;
+		margin: 8px auto 0;
+		border-radius: 5px;
+	}
+
+	/* Settings */
+	.settings {
+		width: 100%;
+		max-width: 560px;
+		display: flex;
+		flex-direction: column;
+		gap: 28px;
+	}
+
+	.settings-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.settings-title {
+		font-size: 1.125rem;
+		font-weight: 600;
+		color: var(--text);
+	}
+
+	.settings-close {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		border-radius: 5px;
+		transition: color 0.15s, background 0.15s;
+	}
+
+	.settings-close:hover {
+		color: var(--text);
+		background: var(--border);
+	}
+
+	.settings-group {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.settings-label {
+		font-size: 0.8rem;
+		font-weight: 600;
+		color: var(--text-muted);
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+	}
+
+	.settings-label--section {
+		color: var(--text);
+		font-size: 0.875rem;
+		text-transform: none;
+		letter-spacing: 0;
+	}
+
+	.settings-subgroup {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	.settings-input {
+		padding: 8px 10px;
+		border: 1px solid var(--border);
+		border-radius: 5px;
+		background: var(--bg);
+		color: var(--text);
+		font-size: 0.875rem;
+		font-family: var(--font-ui);
+		outline: none;
+		width: 100%;
+	}
+
+	.settings-input:focus { border-color: var(--accent); }
+	.settings-textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
+	.settings-select { cursor: pointer; }
+
+	.settings-hint {
+		font-size: 0.8rem;
+		color: var(--text-muted);
+		line-height: 1.6;
+		margin: 0;
+	}
+
+	.settings-hint code {
+		font-family: monospace;
+		font-size: 0.8rem;
+		background: var(--border);
+		padding: 1px 5px;
+		border-radius: 3px;
+		color: var(--text);
+	}
+
+	.settings-actions {
+		display: flex;
+		justify-content: flex-end;
+	}
+
+	.btn-save {
+		padding: 8px 24px;
+		background: var(--accent);
+		color: white;
+		border: none;
+		border-radius: 5px;
+		font-size: 0.875rem;
+		font-family: var(--font-ui);
+		cursor: pointer;
+		transition: opacity 0.15s;
+	}
+
+	.btn-save:hover { opacity: 0.85; }
+
+	/* Chat */
+	.chat-panel {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		right: 0;
+		background: var(--surface);
+		border-top: 1px solid var(--border);
+		display: flex;
+		flex-direction: column;
+		height: var(--chat-bar-height);
+		transition: height 0.2s ease;
+	}
+
+	.chat-panel.expanded { height: var(--chat-height); }
+
+	.chat-bar {
+		height: var(--chat-bar-height);
+		flex-shrink: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 0 16px;
+		background: none;
+		border: none;
+		cursor: pointer;
+		color: var(--text-muted);
+		font-family: var(--font-ui);
+		font-size: 0.8rem;
+		text-align: left;
+		width: 100%;
+		transition: color 0.15s;
+	}
+
+	.chat-bar:hover { color: var(--text); }
+	.chat-bar-label { flex: 1; }
+
+	.chat-bar-chevron {
+		transition: transform 0.2s ease;
+		display: flex;
+		align-items: center;
+	}
+
+	.chat-content {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		border-top: 1px solid var(--border);
+	}
+
+	.chat-messages {
+		flex: 1;
+		overflow-y: auto;
+		padding: 12px 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+
+	.chat-empty { font-size: 0.8rem; color: var(--text-muted); }
+
+	.chat-msg { display: flex; flex-direction: column; gap: 2px; }
+
+	.chat-msg-role {
+		font-size: 0.7rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.05em;
+		color: var(--text-muted);
+	}
+
+	.chat-msg--assistant .chat-msg-role { color: var(--accent); }
+
+	.chat-msg-content {
+		font-size: 0.875rem;
+		color: var(--text);
+		line-height: 1.5;
+		white-space: pre-wrap;
+	}
+
+	.chat-input-row {
+		display: flex;
+		gap: 8px;
+		padding: 10px 16px;
+		border-top: 1px solid var(--border);
+	}
+
+	.chat-input {
+		flex: 1;
+		padding: 7px 10px;
+		border: 1px solid var(--border);
+		border-radius: 5px;
+		background: var(--bg);
+		color: var(--text);
+		font-size: 0.875rem;
+		font-family: var(--font-ui);
+		outline: none;
+	}
+
+	.chat-input:focus { border-color: var(--accent); }
+
+	.chat-send {
+		padding: 7px 14px;
+		background: var(--accent);
+		color: white;
+		border: none;
+		border-radius: 5px;
+		font-size: 0.875rem;
+		cursor: pointer;
+		font-family: var(--font-ui);
+		transition: opacity 0.15s;
+	}
+
+	.chat-send:hover { opacity: 0.85; }
+	.chat-send:disabled { opacity: 0.5; cursor: default; }
+
+	/* Thinking dots */
+	.thinking {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 0;
+	}
+
+	.thinking span {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--text-muted);
+		animation: thinking-bounce 1.2s ease-in-out infinite;
+	}
+
+	.thinking span:nth-child(2) { animation-delay: 0.2s; }
+	.thinking span:nth-child(3) { animation-delay: 0.4s; }
+
+	@keyframes thinking-bounce {
+		0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+		40% { transform: translateY(-5px); opacity: 1; }
+	}
+</style>

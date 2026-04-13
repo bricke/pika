@@ -1,0 +1,35 @@
+*, *::before, *::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+:root {
+	--bg: #f9f7f4;
+	--surface: #f0ede8;
+	--border: #ddd8d0;
+	--text: #1a1a1a;
+	--text-muted: #888;
+	--accent: #5c6bc0;
+	--rail-width: 48px;
+	--panel-width: 260px;
+	--chat-bar-height: 36px;
+	--chat-height: 320px;
+	--font-ui: system-ui, sans-serif;
+	--font-prose: Georgia, 'Times New Roman', serif;
+}
+
+[data-theme="dark"] {
+	--bg: #1a1918;
+	--surface: #242220;
+	--border: #333;
+	--text: #e8e4de;
+	--text-muted: #666;
+}
+
+html, body {
+	height: 100%;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font-ui);
+}
