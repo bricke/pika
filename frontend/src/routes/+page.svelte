@@ -62,6 +62,7 @@
 		visible: false,
 		x: 0,
 		y: 0,
+		flip: false, // true = anchor to bottom (panel above selection)
 		width: 0,
 		text: '',
 		streaming: false,
@@ -110,11 +111,12 @@
 	function openSettings() { view = 'settings'; }
 
 	function onClickOutside(e) {
-		if (projectMenuOpen && !e.target.closest('.project-menu') && !e.target.closest('.panel-title-btn')) {
-			projectMenuOpen = false;
-			creatingProject = false;
-			newProjectName = '';
-		}
+		if (!projectMenuOpen) return;
+		if (!document.contains(e.target)) return; // target was removed by the click handler itself
+		if (e.target.closest('.project-menu') || e.target.closest('.panel-title-btn')) return;
+		projectMenuOpen = false;
+		creatingProject = false;
+		newProjectName = '';
 	}
 
 	function toggleProjectMenu(e) {
@@ -303,15 +305,20 @@
 
 		const selectionText = sel.toString();
 		const { before, after } = getEditorContext();
-		const selRect = sel.getRangeAt(0).getBoundingClientRect();
+		const range = sel.getRangeAt(0);
+		const selRect = range.getBoundingClientRect();
 		const editorRect = editorEl.getBoundingClientRect();
 
+		const spaceBelow = window.innerHeight - selRect.bottom;
+		const flip = spaceBelow < 320;
+
 		toolbar.visible = false;
-		savedRange = sel.getRangeAt(0).cloneRange();
+		savedRange = range.cloneRange();
 		suggestion = {
 			visible: true,
 			x: editorRect.left,
-			y: selRect.bottom + 8,
+			y: flip ? window.innerHeight - selRect.top + 8 : selRect.bottom + 8,
+			flip,
 			width: editorRect.width,
 			text: '',
 			streaming: true,
@@ -344,7 +351,7 @@
 	function discardSuggestion() {
 		abortController?.abort();
 		savedRange = null;
-		suggestion = { visible: false, x: 0, y: 0, width: 0, text: '', streaming: false };
+		suggestion = { visible: false, x: 0, y: 0, flip: false, width: 0, text: '', streaming: false };
 	}
 
 	function stopGeneration() {
@@ -454,14 +461,12 @@
 		<button class="toolbar-btn" onclick={() => doAction('rewrite')}>Rewrite</button>
 		<button class="toolbar-btn" onclick={() => doAction('expand')}>Expand</button>
 		<button class="toolbar-btn" onclick={() => doAction('summarize')}>Summarize</button>
-		<span class="toolbar-sep"></span>
-		<button class="toolbar-btn" onclick={triggerComplete}>Continue</button>
 	</div>
 {/if}
 
-<!-- Suggestion panel (fixed, appears below selection) -->
+<!-- Suggestion panel (fixed, appears below or above selection) -->
 {#if suggestion.visible}
-	<div class="suggestion" style="left: {suggestion.x}px; top: {suggestion.y}px; width: {suggestion.width}px">
+	<div class="suggestion" style="left: {suggestion.x}px; {suggestion.flip ? `bottom: ${suggestion.y}px` : `top: ${suggestion.y}px`}; width: {suggestion.width}px">
 		<div class="suggestion-text">
 			{#if suggestion.streaming && suggestion.text === ''}
 				<span class="thinking"><span></span><span></span><span></span></span>
@@ -812,9 +817,10 @@
 	.editor-area {
 		flex: 1;
 		overflow-y: auto;
-		padding: 60px 20px;
+		padding: 60px 20px 50vh;
 		display: flex;
 		justify-content: center;
+		align-items: flex-start;
 	}
 
 	.editor {
@@ -862,13 +868,6 @@
 
 	.toolbar-btn:hover {
 		background: rgba(255,255,255,0.15);
-	}
-
-	.toolbar-sep {
-		width: 1px;
-		background: rgba(255,255,255,0.2);
-		align-self: stretch;
-		margin: 2px 2px;
 	}
 
 	/* Suggestion panel */
