@@ -4,6 +4,8 @@ Minimalistic AI-assisted editor for creative writing. Locally run, web-based, si
 
 The AI assists — it never drives. You stay in control of your text at all times.
 
+![Pika screenshot](assets/pika-screen.png)
+
 ## Features
 
 - **Plain editor** — distraction-free `contenteditable`, no heavy editor framework

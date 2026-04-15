@@ -50,9 +50,9 @@
 		if (creatingProject && newProjectInputEl) newProjectInputEl.focus();
 	});
 
-	let chapters = $derived(documents.filter(d => d.type === 'chapter'));
-	let characters = $derived(documents.filter(d => d.type === 'character'));
-	let storylines = $derived(documents.filter(d => d.type === 'storyline'));
+	let chapters   = $derived(documents.filter(d => d.type === 'chapter').sort((a, b) => a.position - b.position));
+	let characters = $derived(documents.filter(d => d.type === 'character').sort((a, b) => a.position - b.position));
+	let storylines = $derived(documents.filter(d => d.type === 'storyline').sort((a, b) => a.position - b.position));
 
 	// Editor
 	let editorEl = $state(null);
@@ -279,11 +279,13 @@
 		completing = true;
 		abortController = new AbortController();
 
-		const { before, after } = getEditorContext();
+		const docType = currentDoc?.type ?? 'chapter';
+		const raw = getEditorContext();
+		const { before, after } = windowContext(raw.before, raw.after, effectivePrompt('complete', docType));
 		const range = getInsertionRange();
 
 		try {
-			await stream('/inference/complete', { project_id: project?.id ?? 0, doc_type: currentDoc?.type ?? 'chapter', before, after },
+			await stream('/inference/complete', { project_id: project?.id ?? 0, doc_type: docType, before, after },
 				(token) => insertToken(range, token),
 				abortController.signal);
 		} catch (e) {
@@ -317,7 +319,9 @@
 		if (!sel || sel.isCollapsed) return;
 
 		const selectionText = sel.toString();
-		const { before, after } = getEditorContext();
+		const docType = currentDoc?.type ?? 'chapter';
+		const raw = getEditorContext();
+		const { before, after } = windowContext(raw.before, raw.after, effectivePrompt(action, docType));
 		const range = sel.getRangeAt(0);
 		const selRect = range.getBoundingClientRect();
 		const editorRect = editorEl.getBoundingClientRect();
@@ -339,7 +343,7 @@
 
 		abortController = new AbortController();
 		try {
-			await stream('/inference/action', { project_id: project?.id ?? 0, doc_type: currentDoc?.type ?? 'chapter', action, selection: selectionText, before, after },
+			await stream('/inference/action', { project_id: project?.id ?? 0, doc_type: docType, action, selection: selectionText, before, after },
 				(token) => { suggestion.text += token; },
 				abortController.signal);
 		} catch (e) {
@@ -446,6 +450,41 @@
 	}
 
 	// --- Helpers ---
+
+	// Returns the effective prompt template for a given action and doc type,
+	// mirroring the backend's pickPrompt fallback logic.
+	function effectivePrompt(action, docType) {
+		const base = settings[`${action}_prompt`] ?? '';
+		const sl   = settings[`storyline_${action}_prompt`] ?? '';
+		return docType === 'storyline' ? (sl || base) : base;
+	}
+
+	// Truncates before/after to the configured word limit.
+	// If the template only uses {{before}}, the full limit goes to before (and vice versa).
+	// If both are used (or no template), the limit is split evenly.
+	function windowContext(before, after, template) {
+		const limits = { small: 1000, medium: 2000, large: 4000 };
+		const limit = limits[settings.storyline_context];
+		if (!limit) return { before, after }; // "full" — no truncation
+
+		const hasBefore = template.includes('{{before}}');
+		const hasAfter  = template.includes('{{after}}');
+
+		if (hasBefore && !hasAfter) return { before: lastWords(before, limit), after };
+		if (hasAfter  && !hasBefore) return { before, after: firstWords(after, limit) };
+		const half = Math.floor(limit / 2);
+		return { before: lastWords(before, half), after: firstWords(after, half) };
+	}
+
+	function lastWords(text, n) {
+		const words = text.trim().split(/\s+/);
+		return words.length <= n ? text : words.slice(-n).join(' ');
+	}
+
+	function firstWords(text, n) {
+		const words = text.trim().split(/\s+/);
+		return words.length <= n ? text : words.slice(0, n).join(' ');
+	}
 
 	function getEditorContext() {
 		const sel = window.getSelection();
@@ -599,12 +638,13 @@
 							<p class="panel-empty">No storylines yet</p>
 						{:else}
 							<ul class="nav-list">
-								{#each storylines as s (s.id)}
+								{#each storylines as s, i (s.id)}
 									<li
 										class="nav-item nav-item--deletable"
 										class:active={currentDoc?.id === s.id}
 										onclick={() => openDocument(s)}
 									>
+										<span class="nav-item-num">{i + 1}</span>
 										<span class="nav-item-label">{s.title}</span>
 										<button
 											class="nav-item-delete"
@@ -623,12 +663,13 @@
 							<button class="btn-icon" title="New chapter" onclick={createChapter}>+</button>
 						</div>
 						<ul class="nav-list nav-list--scroll">
-							{#each chapters as ch (ch.id)}
+							{#each chapters as ch, i (ch.id)}
 								<li
 									class="nav-item nav-item--deletable"
 									class:active={currentDoc?.id === ch.id}
 									onclick={() => openDocument(ch)}
 								>
+									<span class="nav-item-num">{i + 1}</span>
 									<span class="nav-item-label">{ch.title}</span>
 									<button
 										class="nav-item-delete"
@@ -847,7 +888,7 @@
 					<input
 						class="chat-input"
 						type="text"
-						placeholder="Ask something… use {{chapter_1}} or {{storyline_1}} to inject a document"
+						placeholder={"Ask something… use {{chapter_1}} or {{storyline_1}} to inject a document"}
 						bind:value={chatInput}
 						onkeydown={handleChatKeydown}
 						disabled={chatStreaming}
@@ -1140,6 +1181,14 @@
 		display: flex;
 		align-items: center;
 		gap: 4px;
+	}
+
+	.nav-item-num {
+		font-size: 0.7rem;
+		color: var(--text-muted);
+		min-width: 14px;
+		flex-shrink: 0;
+		user-select: none;
 	}
 
 	.nav-item-label {

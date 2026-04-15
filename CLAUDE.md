@@ -33,7 +33,8 @@ Drafts are explicit user saves, not automatic versioning. Storyline and characte
   - All document types support create / delete (with confirmation) / switch
   - Multiple storylines supported (list with `+`, same as chapters/characters)
   - Character documents auto-rename from the first non-empty line of content
-- **Bottom chat panel** (collapsible): independent AI chat, ephemeral history
+- **Bottom chat panel** (collapsible): independent AI chat, ephemeral history; resizable via drag handle at top
+  - **Doc injection**: type `{{chapter_N}}` or `{{storyline_N}}` in chat input to inject document content; the placeholder is resolved to full content before sending to AI, but displayed as-is in the chat bubble
 - **Floating toolbar**: appears on text selection → Rewrite, Expand, Summarize, Continue
   - AI results shown in a non-destructive suggestion panel (Accept / Discard), aligned to editor column width
   - `savedRange` is stored outside Svelte `$state` — DOM `Range` objects break when proxied
@@ -52,11 +53,14 @@ Global settings (instance-wide defaults) are inherited by projects. Projects onl
 | UI theme | ✓ | — |
 | Project name | — | ✓ |
 | System prompt | — | ✓ |
-| AI prompts (editor system, continue, rewrite, expand, summarize, chat system) | ✓ | — |
+| AI prompts — chapter set (editor system, continue, rewrite, expand, summarize, chat system) | ✓ | — |
+| AI prompts — storyline set (same fields, fall back to chapter set if empty) | ✓ | — |
 
 ## AI Prompts
 
 All prompts editable from Global Settings. Empty field = built-in default is used.
+
+Two prompt sets: **Chapter prompts** (default) and **Storyline prompts** (used when active doc is a storyline, falls back to chapter prompts if empty). Each set has: editor system, continue, rewrite, expand, summarize. The backend picks the right set via `pickPrompt(docType, storylineVal, chapterVal, default)` and `resolveSystemPrompt` helpers in `inference.go`. `doc_type` is sent with every complete/action request from the frontend.
 
 Template variables — when any `{{…}}` placeholder is present, only the template is sent (nothing appended automatically):
 - **Continue**: `{{before}}`, `{{after}}`
@@ -107,7 +111,7 @@ backend/
         ├── drafts.go                 — draft CRUD
         ├── transfer.go               — import/export
         ├── settings.go               — global settings CRUD
-        ├── inference.go              — complete/action/chat handlers, prompt builders, template vars
+        ├── inference.go              — complete/action/chat handlers, prompt builders, template vars; `pickPrompt` and `resolveSystemPrompt` helpers for doc-type dispatch
         └── helpers.go                — parseID, jsonOK, jsonError
 ```
 
