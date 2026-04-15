@@ -82,12 +82,17 @@ func migrate(db *sql.DB) error {
 
 	// Additive migrations — safe to re-run on existing databases
 	for _, stmt := range []string{
-		`ALTER TABLE settings ADD COLUMN editor_system_prompt TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE settings ADD COLUMN complete_prompt       TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE settings ADD COLUMN rewrite_prompt        TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE settings ADD COLUMN expand_prompt         TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE settings ADD COLUMN summarize_prompt      TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE settings ADD COLUMN chat_system_prompt    TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN editor_system_prompt       TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN complete_prompt            TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN rewrite_prompt             TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN expand_prompt              TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN summarize_prompt           TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN chat_system_prompt         TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN storyline_system_prompt    TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN storyline_complete_prompt  TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN storyline_rewrite_prompt   TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN storyline_expand_prompt    TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN storyline_summarize_prompt TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err

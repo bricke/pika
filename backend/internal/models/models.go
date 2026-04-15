@@ -17,6 +17,13 @@ type Settings struct {
 	ExpandPrompt       string `json:"expand_prompt"`
 	SummarizePrompt    string `json:"summarize_prompt"`
 	ChatSystemPrompt   string `json:"chat_system_prompt"`
+
+	// Storyline-specific overrides — used when the active document is a storyline
+	StorylineSystemPrompt  string `json:"storyline_system_prompt"`
+	StorylineCompletePrompt string `json:"storyline_complete_prompt"`
+	StorylineRewritePrompt  string `json:"storyline_rewrite_prompt"`
+	StorylineExpandPrompt   string `json:"storyline_expand_prompt"`
+	StorylineSummarizePrompt string `json:"storyline_summarize_prompt"`
 }
 
 type Project struct {

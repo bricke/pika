@@ -12,14 +12,16 @@ import (
 // completeRequest is sent by the frontend for cursor continuation.
 type completeRequest struct {
 	ProjectID int64  `json:"project_id"`
-	Before    string `json:"before"` // text before cursor (already windowed by frontend)
-	After     string `json:"after"`  // text after cursor
+	DocType   string `json:"doc_type"` // chapter | storyline | character
+	Before    string `json:"before"`   // text before cursor (already windowed by frontend)
+	After     string `json:"after"`    // text after cursor
 }
 
 // actionRequest is sent by the frontend for selection-based actions.
 type actionRequest struct {
 	ProjectID int64  `json:"project_id"`
-	Action    string `json:"action"` // rewrite | expand | summarize
+	DocType   string `json:"doc_type"` // chapter | storyline | character
+	Action    string `json:"action"`   // rewrite | expand | summarize
 	Selection string `json:"selection"`
 	Before    string `json:"before"`
 	After     string `json:"after"`
@@ -45,7 +47,7 @@ func (a *API) complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages := buildCompleteMessages(s, projectSystemPrompt, req.Before, req.After)
+	messages := buildCompleteMessages(s, projectSystemPrompt, req.DocType, req.Before, req.After)
 	inference.Stream(cfg, messages, w, nil)
 }
 
@@ -62,7 +64,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages := buildActionMessages(s, projectSystemPrompt, req.Action, req.Selection, req.Before, req.After)
+	messages := buildActionMessages(s, projectSystemPrompt, req.DocType, req.Action, req.Selection, req.Before, req.After)
 	inference.Stream(cfg, messages, w, nil)
 }
 
@@ -155,14 +157,20 @@ func (a *API) loadSettings(r *http.Request) (models.Settings, error) {
 		        theme, storyline_context,
 		        editor_system_prompt, complete_prompt,
 		        rewrite_prompt, expand_prompt, summarize_prompt,
-		        chat_system_prompt
+		        chat_system_prompt,
+		        storyline_system_prompt, storyline_complete_prompt,
+		        storyline_rewrite_prompt, storyline_expand_prompt,
+		        storyline_summarize_prompt
 		 FROM settings WHERE id = 1`).
 		Scan(&s.EditorEndpoint, &s.EditorModel, &s.EditorAPIKey,
 			&s.ChatEndpoint, &s.ChatModel, &s.ChatAPIKey,
 			&s.Theme, &s.StorylineContext,
 			&s.EditorSystemPrompt, &s.CompletePrompt,
 			&s.RewritePrompt, &s.ExpandPrompt, &s.SummarizePrompt,
-			&s.ChatSystemPrompt)
+			&s.ChatSystemPrompt,
+			&s.StorylineSystemPrompt, &s.StorylineCompletePrompt,
+			&s.StorylineRewritePrompt, &s.StorylineExpandPrompt,
+			&s.StorylineSummarizePrompt)
 	return s, err
 }
 
@@ -171,6 +179,25 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// pickPrompt returns the storyline-specific prompt when docType is "storyline",
+// falling back to the chapter prompt, then the built-in default.
+func pickPrompt(docType, storylineVal, chapterVal, def string) string {
+	if docType == "storyline" {
+		return orDefault(storylineVal, orDefault(chapterVal, def))
+	}
+	return orDefault(chapterVal, def)
+}
+
+// resolveSystemPrompt builds the final system prompt: project prompt prepended to the base,
+// selecting the storyline variant when docType is "storyline".
+func resolveSystemPrompt(s models.Settings, docType, projectSystemPrompt, defaultPrompt string) string {
+	base := pickPrompt(docType, s.StorylineSystemPrompt, s.EditorSystemPrompt, defaultPrompt)
+	if projectSystemPrompt != "" {
+		return projectSystemPrompt + "\n\n" + base
+	}
+	return base
 }
 
 // applyTemplate substitutes {{variable}} placeholders in a prompt.
@@ -187,14 +214,10 @@ func hasTemplate(s string) bool {
 	return strings.Contains(s, "{{")
 }
 
-func buildCompleteMessages(s models.Settings, projectSystemPrompt, before, after string) []inference.Message {
-	base := orDefault(s.EditorSystemPrompt, "You are a creative writing assistant. Continue the text naturally, matching the existing style and voice. Output only the continuation, no explanations.")
-	system := base
-	if projectSystemPrompt != "" {
-		system = projectSystemPrompt + "\n\n" + base
-	}
-
-	instruction := orDefault(s.CompletePrompt, "")
+func buildCompleteMessages(s models.Settings, projectSystemPrompt, docType, before, after string) []inference.Message {
+	system := resolveSystemPrompt(s, docType, projectSystemPrompt,
+		"You are a creative writing assistant. Continue the text naturally, matching the existing style and voice. Output only the continuation, no explanations.")
+	instruction := pickPrompt(docType, s.StorylineCompletePrompt, s.CompletePrompt, "")
 	var userContent string
 	if instruction != "" && hasTemplate(instruction) {
 		userContent = applyTemplate(instruction, map[string]string{
@@ -215,21 +238,21 @@ func buildCompleteMessages(s models.Settings, projectSystemPrompt, before, after
 	}
 }
 
-func buildActionMessages(s models.Settings, projectSystemPrompt, action, selection, before, after string) []inference.Message {
-	base := orDefault(s.EditorSystemPrompt, "You are a creative writing assistant. Output only the revised text, no explanations or preamble.")
-	system := base
-	if projectSystemPrompt != "" {
-		system = projectSystemPrompt + "\n\n" + base
-	}
+func buildActionMessages(s models.Settings, projectSystemPrompt, docType, action, selection, before, after string) []inference.Message {
+	system := resolveSystemPrompt(s, docType, projectSystemPrompt,
+		"You are a creative writing assistant. Output only the revised text, no explanations or preamble.")
 
 	var rawInstruction string
 	switch action {
 	case "expand":
-		rawInstruction = orDefault(s.ExpandPrompt, "Expand the following passage with more detail, sensory description, or depth, matching the existing style:")
+		rawInstruction = pickPrompt(docType, s.StorylineExpandPrompt, s.ExpandPrompt,
+			"Expand the following passage with more detail, sensory description, or depth, matching the existing style:")
 	case "summarize":
-		rawInstruction = orDefault(s.SummarizePrompt, "Summarize the following passage concisely, preserving its key points and voice:")
+		rawInstruction = pickPrompt(docType, s.StorylineSummarizePrompt, s.SummarizePrompt,
+			"Summarize the following passage concisely, preserving its key points and voice:")
 	default: // rewrite
-		rawInstruction = orDefault(s.RewritePrompt, "Rewrite the following passage, improving clarity and flow while preserving its meaning and style:")
+		rawInstruction = pickPrompt(docType, s.StorylineRewritePrompt, s.RewritePrompt,
+			"Rewrite the following passage, improving clarity and flow while preserving its meaning and style:")
 	}
 
 	var userContent string

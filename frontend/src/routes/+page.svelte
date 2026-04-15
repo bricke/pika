@@ -23,6 +23,11 @@
 		expand_prompt: '',
 		summarize_prompt: '',
 		chat_system_prompt: '',
+		storyline_system_prompt: '',
+		storyline_complete_prompt: '',
+		storyline_rewrite_prompt: '',
+		storyline_expand_prompt: '',
+		storyline_summarize_prompt: '',
 	});
 	let settingsSaved = $state(false);
 
@@ -74,6 +79,25 @@
 	let chatInput = $state('');
 	let chatStreaming = $state(false);
 	let chatMessagesEl = $state(null);
+	let chatHeight = $state(320);
+
+	function startChatResize(e) {
+		e.preventDefault();
+		const startY = e.clientY;
+		const startHeight = chatHeight;
+		const maxHeight = window.innerHeight * 0.8;
+
+		function onMove(e) {
+			const delta = startY - e.clientY;
+			chatHeight = Math.max(120, Math.min(maxHeight, startHeight + delta));
+		}
+		function onUp() {
+			window.removeEventListener('mousemove', onMove);
+			window.removeEventListener('mouseup', onUp);
+		}
+		window.addEventListener('mousemove', onMove);
+		window.addEventListener('mouseup', onUp);
+	}
 
 	onMount(async () => {
 		const s = await api.getSettings().catch(() => null);
@@ -220,26 +244,15 @@
 		saveTimer = setTimeout(saveCurrentDoc, 1500);
 	}
 
-	async function createChapter() {
-		const n = chapters.length + 1;
-		const doc = await api.createDocument(project.id, { type: 'chapter', title: `Chapter ${n}` });
+	async function createDoc(type, title) {
+		const doc = await api.createDocument(project.id, { type, title });
 		documents = [...documents, doc];
 		await openDocument(doc);
 	}
 
-	async function createStoryline() {
-		const n = storylines.length + 1;
-		const title = n === 1 ? 'Storyline' : `Storyline ${n}`;
-		const doc = await api.createDocument(project.id, { type: 'storyline', title });
-		documents = [...documents, doc];
-		await openDocument(doc);
-	}
-
-	async function createCharacter() {
-		const doc = await api.createDocument(project.id, { type: 'character', title: 'New Character' });
-		documents = [...documents, doc];
-		await openDocument(doc);
-	}
+	async function createChapter()   { await createDoc('chapter',   `Chapter ${chapters.length + 1}`); }
+	async function createStoryline() { await createDoc('storyline', `Storyline ${storylines.length + 1}`); }
+	async function createCharacter() { await createDoc('character', 'New Character'); }
 
 	async function deleteDocument(id) {
 		if (!confirm('Delete this document?')) return;
@@ -270,7 +283,7 @@
 		const range = getInsertionRange();
 
 		try {
-			await stream('/inference/complete', { project_id: project?.id ?? 0, before, after },
+			await stream('/inference/complete', { project_id: project?.id ?? 0, doc_type: currentDoc?.type ?? 'chapter', before, after },
 				(token) => insertToken(range, token),
 				abortController.signal);
 		} catch (e) {
@@ -326,7 +339,7 @@
 
 		abortController = new AbortController();
 		try {
-			await stream('/inference/action', { project_id: project?.id ?? 0, action, selection: selectionText, before, after },
+			await stream('/inference/action', { project_id: project?.id ?? 0, doc_type: currentDoc?.type ?? 'chapter', action, selection: selectionText, before, after },
 				(token) => { suggestion.text += token; },
 				abortController.signal);
 		} catch (e) {
@@ -360,6 +373,33 @@
 
 	// --- Chat ---
 
+	// Resolves {{chapter_N}} and {{storyline_N}} placeholders to document content.
+	// The display text keeps the original placeholders; this returns the API-ready version.
+	async function resolveDocRefs(text) {
+		const pattern = /\{\{(chapter|storyline)_(\d+)\}\}/g;
+		const matches = [...text.matchAll(pattern)];
+		if (matches.length === 0) return text;
+
+		const sorted = {
+			chapter: [...chapters].sort((a, b) => a.position - b.position),
+			storyline: [...storylines].sort((a, b) => a.position - b.position),
+		};
+
+		let resolved = text;
+		for (const match of matches) {
+			const [placeholder, type, numStr] = match;
+			const idx = parseInt(numStr, 10) - 1;
+			const doc = sorted[type]?.[idx];
+			if (!doc) continue;
+			try {
+				const full = await api.getDocument(doc.id);
+				const label = `[${type === 'chapter' ? 'Chapter' : 'Storyline'} ${parseInt(numStr, 10)} — "${doc.title}"]`;
+				resolved = resolved.replace(placeholder, `${label}\n\n${full.content}`);
+			} catch {}
+		}
+		return resolved;
+	}
+
 	async function sendChat() {
 		const text = chatInput.trim();
 		if (!text || chatStreaming) return;
@@ -371,11 +411,17 @@
 		const assistantIdx = chatMessages.length;
 		chatMessages = [...chatMessages, { role: 'assistant', content: '' }];
 
+		// Resolve doc refs in the last user message before sending to the API
+		const resolvedText = await resolveDocRefs(text);
+		const apiMessages = chatMessages.slice(0, assistantIdx).map((m, i) =>
+			i === assistantIdx - 1 ? { ...m, content: resolvedText } : m
+		);
+
 		let content = '';
 		abortController = new AbortController();
 		try {
 			await stream('/inference/chat',
-				{ project_id: project?.id ?? 0, messages: chatMessages.slice(0, assistantIdx) },
+				{ project_id: project?.id ?? 0, messages: apiMessages },
 				(token) => {
 					content += token;
 					chatMessages = chatMessages.map((m, i) =>
@@ -526,7 +572,7 @@
 <div class="app">
 	<div
 		class="workspace"
-		style="bottom: {chatExpanded ? 'var(--chat-height)' : 'var(--chat-bar-height)'}"
+		style="bottom: {chatExpanded ? `${chatHeight}px` : 'var(--chat-bar-height)'}"
 	>
 		<!-- Left panel -->
 		<aside class="left-panel" class:expanded={panelExpanded}>
@@ -728,6 +774,25 @@
 					</div>
 
 					<div class="settings-group">
+						<div class="settings-label settings-label--section">Storyline prompts</div>
+						<p class="settings-hint">
+							Used when the active document is a storyline. Falls back to the chapter prompts above if left empty.
+						</p>
+						<div class="settings-subgroup">
+							<label class="settings-label" for="p-sl-system">Editor system prompt</label>
+							<textarea id="p-sl-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant helping plan a story outline…" bind:value={settings.storyline_system_prompt}></textarea>
+							<label class="settings-label" for="p-sl-continue">Continue instruction</label>
+							<textarea id="p-sl-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this storyline ends:" bind:value={settings.storyline_complete_prompt}></textarea>
+							<label class="settings-label" for="p-sl-rewrite">Rewrite instruction</label>
+							<textarea id="p-sl-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following storyline passage…" bind:value={settings.storyline_rewrite_prompt}></textarea>
+							<label class="settings-label" for="p-sl-expand">Expand instruction</label>
+							<textarea id="p-sl-expand" class="settings-input settings-textarea" placeholder="Expand the following storyline beat with more detail…" bind:value={settings.storyline_expand_prompt}></textarea>
+							<label class="settings-label" for="p-sl-summarize">Summarize instruction</label>
+							<textarea id="p-sl-summarize" class="settings-input settings-textarea" placeholder="Summarize the following storyline section concisely…" bind:value={settings.storyline_summarize_prompt}></textarea>
+						</div>
+					</div>
+
+					<div class="settings-group">
 						<div class="settings-label settings-label--section">Chat prompts</div>
 						<div class="settings-subgroup">
 							<label class="settings-label" for="p-chat-system">Chat system prompt</label>
@@ -746,7 +811,10 @@
 	</div>
 
 	<!-- Bottom chat panel -->
-	<div class="chat-panel" class:expanded={chatExpanded}>
+	<div class="chat-panel" class:expanded={chatExpanded} style={chatExpanded ? `height: ${chatHeight}px` : ''}>
+		{#if chatExpanded}
+			<div class="chat-resize-handle" onmousedown={startChatResize}></div>
+		{/if}
 		<button class="chat-bar" onclick={toggleChat}>
 			<span class="chat-bar-icon">{@render iconChat()}</span>
 			<span class="chat-bar-label">Research</span>
@@ -779,7 +847,7 @@
 					<input
 						class="chat-input"
 						type="text"
-						placeholder="Ask something…"
+						placeholder="Ask something… use {{chapter_1}} or {{storyline_1}} to inject a document"
 						bind:value={chatInput}
 						onkeydown={handleChatKeydown}
 						disabled={chatStreaming}
@@ -1270,7 +1338,23 @@
 		transition: height 0.2s ease;
 	}
 
-	.chat-panel.expanded { height: var(--chat-height); }
+	.chat-panel.expanded { height: 320px; } /* overridden by inline style when resized */
+
+	.chat-resize-handle {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: 5px;
+		cursor: ns-resize;
+		z-index: 10;
+		transition: background 0.15s;
+	}
+
+	.chat-resize-handle:hover {
+		background: var(--accent);
+		opacity: 0.3;
+	}
 
 	.chat-bar {
 		height: var(--chat-bar-height);
