@@ -69,10 +69,61 @@
 		y: 0,
 		flip: false, // true = anchor to bottom (panel above selection)
 		width: 0,
+		maxTextHeight: 514, // capped by viewport on open
 		text: '',
 		streaming: false,
 	});
 	let savedRange = null;
+	let suggestionTextEl = $state(null);
+
+	// Drafts panel
+	let rightPanelExpanded = $state(true);
+	let drafts = $state([]);
+	let creatingDraft = $state(false);
+	let newDraftName = $state('');
+	let newDraftNameInput = $state(null);
+
+	$effect(() => {
+		if (creatingDraft && newDraftNameInput) newDraftNameInput.focus();
+	});
+
+	$effect(() => {
+		const id = currentDoc?.id;
+		if (id) {
+			api.listDrafts(id).then(d => { drafts = d; }).catch(() => {});
+		} else {
+			drafts = [];
+		}
+	});
+
+	function formatDate(iso) {
+		const d = new Date(iso);
+		return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
+			' ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+	}
+
+	async function saveDraft() {
+		const title = newDraftName.trim();
+		if (!currentDoc || !title) return;
+		await saveCurrentDoc();
+		const d = await api.createDraft(currentDoc.id, { title });
+		drafts = [d, ...drafts];
+		newDraftName = '';
+		creatingDraft = false;
+	}
+
+	async function restoreDraft(draft) {
+		if (!confirm(`Restore "${draft.title}"? Current content will be replaced.`)) return;
+		const full = await api.getDraft(draft.id);
+		if (editorEl) editorEl.innerText = full.content ?? '';
+		await api.updateDocument(currentDoc.id, { ...currentDoc, content: full.content ?? '' }).catch(() => {});
+	}
+
+	async function deleteDraftItem(id) {
+		if (!confirm('Delete this draft?')) return;
+		await api.deleteDraft(id);
+		drafts = drafts.filter(d => d.id !== id);
+	}
 
 	// Chat
 	let chatMessages = $state([]);
@@ -132,7 +183,7 @@
 
 	function togglePanel() { panelExpanded = !panelExpanded; }
 	function toggleChat() { chatExpanded = !chatExpanded; }
-	function openSettings() { view = 'settings'; }
+	function openSettings() { view = 'settings'; rightPanelExpanded = false; }
 
 	function onClickOutside(e) {
 		if (!projectMenuOpen) return;
@@ -328,14 +379,23 @@
 
 		const spaceBelow = window.innerHeight - selRect.bottom;
 		const flip = spaceBelow < 320;
+		const y = flip
+			? Math.min(window.innerHeight - selRect.top + 8, window.innerHeight - 320)
+			: selRect.bottom + 8;
+
+		// Max height for the text box: available viewport space minus overhead (actions bar + margins ~80px)
+		const maxLines = 18 * 1.7 * 16 + 24; // 18 lines in px
+		const available = window.innerHeight - y - 80;
+		const maxTextHeight = Math.max(100, Math.min(maxLines, available));
 
 		toolbar.visible = false;
 		savedRange = range.cloneRange();
 		suggestion = {
 			visible: true,
 			x: editorRect.left,
-			y: flip ? window.innerHeight - selRect.top + 8 : selRect.bottom + 8,
+			y,
 			flip,
+			maxTextHeight,
 			width: editorRect.width,
 			text: '',
 			streaming: true,
@@ -344,7 +404,10 @@
 		abortController = new AbortController();
 		try {
 			await stream('/inference/action', { project_id: project?.id ?? 0, doc_type: docType, action, selection: selectionText, before, after },
-				(token) => { suggestion.text += token; },
+				(token) => {
+				suggestion.text += token;
+				suggestionTextEl?.scrollTo({ top: suggestionTextEl.scrollHeight });
+			},
 				abortController.signal);
 		} catch (e) {
 			if (e.name !== 'AbortError') console.error(e);
@@ -368,7 +431,7 @@
 	function discardSuggestion() {
 		abortController?.abort();
 		savedRange = null;
-		suggestion = { visible: false, x: 0, y: 0, flip: false, width: 0, text: '', streaming: false };
+		suggestion = { visible: false, x: 0, y: 0, flip: false, width: 0, maxTextHeight: 514, text: '', streaming: false };
 	}
 
 	function stopGeneration() {
@@ -377,27 +440,42 @@
 
 	// --- Chat ---
 
-	// Resolves {{chapter_N}} and {{storyline_N}} placeholders to document content.
+	// Resolves {{chapter_N}}, {{storyline_N}}, and {{character_name}} placeholders to document content.
 	// The display text keeps the original placeholders; this returns the API-ready version.
 	async function resolveDocRefs(text) {
-		const pattern = /\{\{(chapter|storyline)_(\d+)\}\}/g;
+		const pattern = /\{\{([^}]+)\}\}/g;
 		const matches = [...text.matchAll(pattern)];
 		if (matches.length === 0) return text;
 
 		const sorted = {
-			chapter: [...chapters].sort((a, b) => a.position - b.position),
+			chapter:   [...chapters].sort((a, b) => a.position - b.position),
 			storyline: [...storylines].sort((a, b) => a.position - b.position),
 		};
 
+		const slugify = (title) => title.toLowerCase().replace(/\s+/g, '_');
+
 		let resolved = text;
-		for (const match of matches) {
-			const [placeholder, type, numStr] = match;
-			const idx = parseInt(numStr, 10) - 1;
-			const doc = sorted[type]?.[idx];
+		for (const [placeholder, ref] of matches) {
+			let doc = null;
+			let label = '';
+
+			const numMatch = ref.match(/^(chapter|storyline)_(\d+)$/);
+			const charMatch = ref.match(/^character_(.+)$/);
+
+			if (numMatch) {
+				const [, type, numStr] = numMatch;
+				const idx = parseInt(numStr, 10) - 1;
+				doc = sorted[type]?.[idx];
+				if (doc) label = `[${type === 'chapter' ? 'Chapter' : 'Storyline'} ${parseInt(numStr, 10)} — "${doc.title}"]`;
+			} else if (charMatch) {
+				const slug = charMatch[1];
+				doc = characters.find(c => slugify(c.title) === slug);
+				if (doc) label = `[Character — "${doc.title}"]`;
+			}
+
 			if (!doc) continue;
 			try {
 				const full = await api.getDocument(doc.id);
-				const label = `[${type === 'chapter' ? 'Chapter' : 'Storyline'} ${parseInt(numStr, 10)} — "${doc.title}"]`;
 				resolved = resolved.replace(placeholder, `${label}\n\n${full.content}`);
 			} catch {}
 		}
@@ -552,7 +630,7 @@
 <!-- Suggestion panel (fixed, appears below or above selection) -->
 {#if suggestion.visible}
 	<div class="suggestion" style="left: {suggestion.x}px; {suggestion.flip ? `bottom: ${suggestion.y}px` : `top: ${suggestion.y}px`}; width: {suggestion.width}px">
-		<div class="suggestion-text">
+		<div class="suggestion-text" bind:this={suggestionTextEl} style="max-height: {suggestion.maxTextHeight}px">
 			{#if suggestion.streaming && suggestion.text === ''}
 				<span class="thinking"><span></span><span></span><span></span></span>
 			{:else}
@@ -849,6 +927,64 @@
 				</div>
 			{/if}
 		</div>
+
+		<!-- Right panel (drafts) -->
+		<aside class="right-panel" class:expanded={rightPanelExpanded}>
+			{#if rightPanelExpanded}
+				<div class="panel-content">
+					<div class="panel-header">
+						<span class="panel-title-name">Drafts</span>
+						<div style="display:flex;gap:4px;align-items:center">
+							{#if currentDoc}
+								<button class="btn-icon" title="Save draft" onclick={() => { creatingDraft = true; }}>+</button>
+							{/if}
+							<button class="panel-toggle" onclick={() => rightPanelExpanded = false} title="Collapse panel">
+								{@render iconExpand()}
+							</button>
+						</div>
+					</div>
+
+					{#if creatingDraft}
+						<div class="draft-create">
+							<input
+								class="draft-name-input"
+								type="text"
+								placeholder="Draft name"
+								bind:value={newDraftName}
+								bind:this={newDraftNameInput}
+								onkeydown={(e) => { if (e.key === 'Enter') saveDraft(); if (e.key === 'Escape') { creatingDraft = false; newDraftName = ''; } }}
+							/>
+							<button class="draft-create-btn" onclick={saveDraft}>Save</button>
+						</div>
+					{/if}
+
+					{#if !currentDoc}
+						<p class="panel-empty">Open a document to manage drafts.</p>
+					{:else if drafts.length === 0}
+						<p class="panel-empty">No drafts yet. Hit + to save one.</p>
+					{:else}
+						<ul class="draft-list">
+							{#each drafts as d (d.id)}
+								<li class="draft-item">
+									<div class="draft-item-info">
+										<span class="draft-item-title">{d.title}</span>
+										<span class="draft-item-date">{formatDate(d.created_at)}</span>
+									</div>
+									<div class="draft-item-actions">
+										<button class="draft-action-btn" onclick={() => restoreDraft(d)}>Restore</button>
+										<button class="draft-action-btn draft-action-btn--delete" onclick={() => deleteDraftItem(d.id)}>×</button>
+									</div>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+			{:else}
+				<button class="panel-toggle panel-toggle--collapsed" onclick={() => rightPanelExpanded = true} title="Show drafts">
+					{@render iconCollapse()}
+				</button>
+			{/if}
+		</aside>
 	</div>
 
 	<!-- Bottom chat panel -->
@@ -888,7 +1024,7 @@
 					<input
 						class="chat-input"
 						type="text"
-						placeholder={"Ask something… use {{chapter_1}} or {{storyline_1}} to inject a document"}
+						placeholder={"Ask something… use {{chapter_1}}, {{storyline_1}}, or {{character_gandalf}} to inject a document"}
 						bind:value={chatInput}
 						onkeydown={handleChatKeydown}
 						disabled={chatStreaming}
@@ -998,7 +1134,6 @@
 		line-height: 1.7;
 		color: var(--text);
 		white-space: pre-wrap;
-		max-height: 260px;
 		overflow-y: auto;
 		border: 1px solid var(--border);
 		border-radius: 6px;
@@ -1372,6 +1507,128 @@
 	}
 
 	.btn-save:hover { opacity: 0.85; }
+
+	/* Right panel (drafts) */
+	.right-panel {
+		display: flex;
+		flex-direction: row;
+		border-left: 1px solid var(--border);
+		background: var(--surface);
+		width: 28px;
+		transition: width 0.2s ease;
+		flex-shrink: 0;
+		overflow: hidden;
+	}
+
+	.right-panel.expanded {
+		width: var(--panel-width);
+	}
+
+	.draft-create {
+		display: flex;
+		gap: 6px;
+		padding: 8px 12px;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.draft-name-input {
+		flex: 1;
+		padding: 5px 8px;
+		border: 1px solid var(--border);
+		border-radius: 5px;
+		background: var(--bg);
+		color: var(--text);
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+	}
+
+	.draft-name-input:focus {
+		outline: none;
+		border-color: var(--accent);
+	}
+
+	.draft-create-btn {
+		padding: 5px 10px;
+		background: var(--accent);
+		color: white;
+		border: none;
+		border-radius: 5px;
+		cursor: pointer;
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+	}
+
+	.draft-create-btn:hover { opacity: 0.85; }
+
+	.draft-list {
+		list-style: none;
+		display: flex;
+		flex-direction: column;
+		overflow-y: auto;
+		flex: 1;
+		min-height: 0;
+		padding: 8px 0;
+	}
+
+	.draft-item {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 8px 12px;
+		border-radius: 5px;
+		margin: 0 4px;
+		transition: background 0.15s;
+	}
+
+	.draft-item:hover { background: var(--border); }
+
+	.draft-item-info {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.draft-item-title {
+		font-size: 0.875rem;
+		color: var(--text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.draft-item-date {
+		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
+
+	.draft-item-actions {
+		display: none;
+		gap: 4px;
+	}
+
+	.draft-item:hover .draft-item-actions { display: flex; }
+
+	.draft-action-btn {
+		padding: 3px 8px;
+		font-size: 0.75rem;
+		font-family: var(--font-ui);
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--bg);
+		color: var(--text);
+		cursor: pointer;
+		transition: background 0.15s;
+	}
+
+	.draft-action-btn:hover { background: var(--border); }
+
+	.draft-action-btn--delete {
+		color: var(--text-muted);
+		border-color: transparent;
+		background: none;
+	}
+
+	.draft-action-btn--delete:hover { color: var(--text); background: var(--border); }
 
 	/* Chat */
 	.chat-panel {

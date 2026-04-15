@@ -90,6 +90,27 @@ func (a *API) createDraft(w http.ResponseWriter, r *http.Request) {
 	jsonOK(w, d)
 }
 
+func (a *API) getDraft(w http.ResponseWriter, r *http.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		jsonError(w, err, http.StatusBadRequest)
+		return
+	}
+	var d models.Draft
+	if err := a.db.QueryRowContext(r.Context(),
+		`SELECT id, document_id, title, file_path, created_at FROM drafts WHERE id = ?`, id).
+		Scan(&d.ID, &d.DocumentID, &d.Title, &d.FilePath, &d.CreatedAt); err != nil {
+		jsonError(w, err, http.StatusNotFound)
+		return
+	}
+	d.Content, err = a.ws.Read(d.FilePath)
+	if err != nil {
+		jsonError(w, err, http.StatusInternalServerError)
+		return
+	}
+	jsonOK(w, d)
+}
+
 func (a *API) deleteDraft(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {

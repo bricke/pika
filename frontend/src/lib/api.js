@@ -36,6 +36,7 @@ export const api = {
 	// Drafts
 	listDrafts: (docId) => request('GET', `/documents/${docId}/drafts`),
 	createDraft: (docId, d) => request('POST', `/documents/${docId}/drafts`, d),
+	getDraft: (id) => request('GET', `/drafts/${id}`),
 	deleteDraft: (id) => request('DELETE', `/drafts/${id}`),
 
 	// Import / Export

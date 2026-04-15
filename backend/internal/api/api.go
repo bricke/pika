@@ -33,6 +33,7 @@ func (a *API) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/documents/{id}/drafts", a.listDrafts)
 	mux.HandleFunc("POST /api/documents/{id}/drafts", a.createDraft)
+	mux.HandleFunc("GET /api/drafts/{id}", a.getDraft)
 	mux.HandleFunc("DELETE /api/drafts/{id}", a.deleteDraft)
 
 	mux.HandleFunc("GET /api/projects/{id}/export", a.exportProject)
