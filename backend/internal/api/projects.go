@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 
@@ -11,9 +10,11 @@ import (
 const projectColumns = `id, name, system_prompt, storyline_context,
 	editor_endpoint, editor_model, chat_endpoint, chat_model, created_at, updated_at`
 
-func scanProject(row *sql.Row) (models.Project, error) {
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanProject(s rowScanner) (models.Project, error) {
 	var p models.Project
-	err := row.Scan(&p.ID, &p.Name, &p.SystemPrompt, &p.StorylineContext,
+	err := s.Scan(&p.ID, &p.Name, &p.SystemPrompt, &p.StorylineContext,
 		&p.EditorEndpoint, &p.EditorModel,
 		&p.ChatEndpoint, &p.ChatModel,
 		&p.CreatedAt, &p.UpdatedAt)
@@ -31,11 +32,8 @@ func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 
 	projects := []models.Project{}
 	for rows.Next() {
-		var p models.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.SystemPrompt, &p.StorylineContext,
-			&p.EditorEndpoint, &p.EditorModel,
-			&p.ChatEndpoint, &p.ChatModel,
-			&p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanProject(rows)
+		if err != nil {
 			jsonError(w, err, http.StatusInternalServerError)
 			return
 		}
@@ -73,11 +71,8 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	p, err := scanProject(a.db.QueryRowContext(r.Context(),
 		`SELECT `+projectColumns+` FROM projects WHERE id = ?`, id))
@@ -89,11 +84,8 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	var p models.Project
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
@@ -101,7 +93,7 @@ func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = a.db.ExecContext(r.Context(),
+	_, err := a.db.ExecContext(r.Context(),
 		`UPDATE projects SET
 		    name = ?, system_prompt = ?, storyline_context = ?,
 		    editor_endpoint = ?, editor_model = ?, editor_api_key = ?,
@@ -120,11 +112,8 @@ func (a *API) updateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 	if _, err := a.db.ExecContext(r.Context(), `DELETE FROM projects WHERE id = ?`, id); err != nil {
 		jsonError(w, err, http.StatusInternalServerError)
 		return

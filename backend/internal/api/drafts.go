@@ -8,11 +8,8 @@ import (
 )
 
 func (a *API) listDrafts(w http.ResponseWriter, r *http.Request) {
-	docID, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	docID, ok := mustParseID(w, r)
+	if !ok { return }
 
 	rows, err := a.db.QueryContext(r.Context(),
 		`SELECT id, document_id, title, file_path, created_at
@@ -36,12 +33,10 @@ func (a *API) listDrafts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createDraft(w http.ResponseWriter, r *http.Request) {
-	docID, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	docID, ok := mustParseID(w, r)
+	if !ok { return }
 
+	var err error
 	var d models.Draft
 	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
 		jsonError(w, err, http.StatusBadRequest)
@@ -62,8 +57,7 @@ func (a *API) createDraft(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if d.Content == "" {
-		d.Content, err = a.ws.Read(docFilePath)
-		if err != nil {
+		if d.Content, err = a.ws.Read(docFilePath); err != nil {
 			jsonError(w, err, http.StatusInternalServerError)
 			return
 		}
@@ -91,11 +85,8 @@ func (a *API) createDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getDraft(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 	var d models.Draft
 	if err := a.db.QueryRowContext(r.Context(),
 		`SELECT id, document_id, title, file_path, created_at FROM drafts WHERE id = ?`, id).
@@ -103,20 +94,18 @@ func (a *API) getDraft(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err, http.StatusNotFound)
 		return
 	}
-	d.Content, err = a.ws.Read(d.FilePath)
+	content, err := a.ws.Read(d.FilePath)
 	if err != nil {
 		jsonError(w, err, http.StatusInternalServerError)
 		return
 	}
+	d.Content = content
 	jsonOK(w, d)
 }
 
 func (a *API) deleteDraft(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	var filePath string
 	if err := a.db.QueryRowContext(r.Context(),

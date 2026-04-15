@@ -55,9 +55,12 @@
 		if (creatingProject && newProjectInputEl) newProjectInputEl.focus();
 	});
 
-	let chapters   = $derived(documents.filter(d => d.type === 'chapter').sort((a, b) => a.position - b.position));
-	let characters = $derived(documents.filter(d => d.type === 'character').sort((a, b) => a.position - b.position));
-	let storylines = $derived(documents.filter(d => d.type === 'storyline').sort((a, b) => a.position - b.position));
+	function docsByType(type) {
+		return documents.filter(d => d.type === type).sort((a, b) => a.position - b.position);
+	}
+	let chapters   = $derived(docsByType('chapter'));
+	let characters = $derived(docsByType('character'));
+	let storylines = $derived(docsByType('storyline'));
 
 	// Editor
 	let editorEl = $state(null);
@@ -364,10 +367,6 @@
 		await openDocument(doc);
 	}
 
-	async function createChapter()   { await createDoc('chapter',   `Chapter ${chapters.length + 1}`); }
-	async function createStoryline() { await createDoc('storyline', `Storyline ${storylines.length + 1}`); }
-	async function createCharacter() { await createDoc('character', 'New Character'); }
-
 	async function deleteDocument(id) {
 		if (!confirm('Delete this document?')) return;
 		await api.deleteDocument(id);
@@ -663,6 +662,30 @@
 	}
 </script>
 
+{#snippet docSection(docs, label, type, showNum, scrollable)}
+	<div class="panel-section{scrollable ? ' panel-section--grow' : ''}">
+		<div class="panel-section-header">
+			<span>{label}</span>
+			<button class="btn-icon" title="New {label.toLowerCase()}"
+				onclick={() => createDoc(type, type === 'character' ? 'New Character' : `${label} ${docs.length + 1}`)}>+</button>
+		</div>
+		{#if docs.length === 0}
+			<p class="panel-empty">No {label.toLowerCase()} yet</p>
+		{:else}
+			<ul class="nav-list{scrollable ? ' nav-list--scroll' : ''}">
+				{#each docs as d, i (d.id)}
+					<li class="nav-item nav-item--deletable" class:active={currentDoc?.id === d.id} onclick={() => openDocument(d)}>
+						{#if showNum}<span class="nav-item-num">{i + 1}</span>{/if}
+						<span class="nav-item-label">{d.title}</span>
+						<button class="nav-item-delete" title="Delete"
+							onclick={(e) => { e.stopPropagation(); deleteDocument(d.id); }}>×</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet iconCollapse()}
 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 	<polyline points="9 18 15 12 9 6"/>
@@ -779,87 +802,9 @@
 						</button>
 					</div>
 
-					<div class="panel-section">
-						<div class="panel-section-header">
-							<span>Storyline</span>
-							<button class="btn-icon" title="New storyline" onclick={createStoryline}>+</button>
-						</div>
-						{#if storylines.length === 0}
-							<p class="panel-empty">No storylines yet</p>
-						{:else}
-							<ul class="nav-list">
-								{#each storylines as s, i (s.id)}
-									<li
-										class="nav-item nav-item--deletable"
-										class:active={currentDoc?.id === s.id}
-										onclick={() => openDocument(s)}
-									>
-										<span class="nav-item-num">{i + 1}</span>
-										<span class="nav-item-label">{s.title}</span>
-										<button
-											class="nav-item-delete"
-											title="Delete"
-											onclick={(e) => { e.stopPropagation(); deleteDocument(s.id); }}
-										>×</button>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
-
-					<div class="panel-section panel-section--grow">
-						<div class="panel-section-header">
-							<span>Chapters</span>
-							<button class="btn-icon" title="New chapter" onclick={createChapter}>+</button>
-						</div>
-						<ul class="nav-list nav-list--scroll">
-							{#each chapters as ch, i (ch.id)}
-								<li
-									class="nav-item nav-item--deletable"
-									class:active={currentDoc?.id === ch.id}
-									onclick={() => openDocument(ch)}
-								>
-									<span class="nav-item-num">{i + 1}</span>
-									<span class="nav-item-label">{ch.title}</span>
-									<button
-										class="nav-item-delete"
-										title="Delete"
-										onclick={(e) => { e.stopPropagation(); deleteDocument(ch.id); }}
-									>×</button>
-								</li>
-							{/each}
-							{#if chapters.length === 0}
-								<li class="panel-empty">No chapters yet</li>
-							{/if}
-						</ul>
-					</div>
-
-					<div class="panel-section">
-						<div class="panel-section-header">
-							<span>Characters</span>
-							<button class="btn-icon" title="New character" onclick={createCharacter}>+</button>
-						</div>
-						{#if characters.length === 0}
-							<p class="panel-empty">No characters yet</p>
-						{:else}
-							<ul class="nav-list">
-								{#each characters as ch (ch.id)}
-									<li
-										class="nav-item nav-item--deletable"
-										class:active={currentDoc?.id === ch.id}
-										onclick={() => openDocument(ch)}
-									>
-										<span class="nav-item-label">{ch.title}</span>
-										<button
-											class="nav-item-delete"
-											title="Delete"
-											onclick={(e) => { e.stopPropagation(); deleteDocument(ch.id); }}
-										>×</button>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
+					{@render docSection(storylines, 'Storyline', 'storyline', true,  false)}
+					{@render docSection(chapters,   'Chapters',  'chapter',   true,  true)}
+					{@render docSection(characters, 'Characters','character', false, false)}
 
 					<div class="panel-section panel-section--bottom">
 						<div class="panel-section-header"><span>Settings</span></div>
@@ -903,10 +848,10 @@
 					</div>
 
 					<div class="settings-tabs">
-						<button class="settings-tab" class:active={settingsTab === 'general'}  onclick={() => settingsTab = 'general'}>General</button>
-						<button class="settings-tab" class:active={settingsTab === 'models'}   onclick={() => settingsTab = 'models'}>Models</button>
-						<button class="settings-tab" class:active={settingsTab === 'prompts'}  onclick={() => settingsTab = 'prompts'}>Prompts</button>
-						<button class="settings-tab" class:active={settingsTab === 'memory'}   onclick={() => settingsTab = 'memory'}>Memory</button>
+						{#each ['general', 'models', 'prompts', 'memory'] as tab}
+							<button class="settings-tab" class:active={settingsTab === tab}
+								onclick={() => settingsTab = tab}>{tab[0].toUpperCase() + tab.slice(1)}</button>
+						{/each}
 					</div>
 
 					{#if settingsTab === 'general'}

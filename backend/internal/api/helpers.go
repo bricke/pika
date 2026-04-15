@@ -15,6 +15,15 @@ func parseID(r *http.Request) (int64, error) {
 	return id, nil
 }
 
+func mustParseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := parseID(r)
+	if err != nil {
+		jsonError(w, err, http.StatusBadRequest)
+		return 0, false
+	}
+	return id, true
+}
+
 func jsonOK(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)

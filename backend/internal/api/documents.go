@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
 
@@ -10,18 +9,15 @@ import (
 
 const documentColumns = `id, project_id, type, title, file_path, position, created_at, updated_at`
 
-func scanDocument(row *sql.Row) (models.Document, error) {
+func scanDocument(s rowScanner) (models.Document, error) {
 	var d models.Document
-	err := row.Scan(&d.ID, &d.ProjectID, &d.Type, &d.Title, &d.FilePath, &d.Position, &d.CreatedAt, &d.UpdatedAt)
+	err := s.Scan(&d.ID, &d.ProjectID, &d.Type, &d.Title, &d.FilePath, &d.Position, &d.CreatedAt, &d.UpdatedAt)
 	return d, err
 }
 
 func (a *API) listDocuments(w http.ResponseWriter, r *http.Request) {
-	projectID, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	projectID, ok := mustParseID(w, r)
+	if !ok { return }
 
 	rows, err := a.db.QueryContext(r.Context(),
 		`SELECT `+documentColumns+` FROM documents WHERE project_id = ? ORDER BY type, position`, projectID)
@@ -33,8 +29,8 @@ func (a *API) listDocuments(w http.ResponseWriter, r *http.Request) {
 
 	docs := []models.Document{}
 	for rows.Next() {
-		var d models.Document
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Type, &d.Title, &d.FilePath, &d.Position, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		d, err := scanDocument(rows)
+		if err != nil {
 			jsonError(w, err, http.StatusInternalServerError)
 			return
 		}
@@ -44,11 +40,8 @@ func (a *API) listDocuments(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createDocument(w http.ResponseWriter, r *http.Request) {
-	projectID, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	projectID, ok := mustParseID(w, r)
+	if !ok { return }
 
 	var d models.Document
 	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
@@ -83,11 +76,8 @@ func (a *API) createDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getDocument(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	d, err := scanDocument(a.db.QueryRowContext(r.Context(),
 		`SELECT `+documentColumns+` FROM documents WHERE id = ?`, id))
@@ -105,11 +95,8 @@ func (a *API) getDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) updateDocument(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	var d models.Document
 	if err := json.NewDecoder(r.Body).Decode(&d); err != nil {
@@ -141,11 +128,8 @@ func (a *API) updateDocument(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteDocument(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
-	if err != nil {
-		jsonError(w, err, http.StatusBadRequest)
-		return
-	}
+	id, ok := mustParseID(w, r)
+	if !ok { return }
 
 	var filePath string
 	if err := a.db.QueryRowContext(r.Context(),
