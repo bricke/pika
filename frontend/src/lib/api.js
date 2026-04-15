@@ -39,6 +39,9 @@ export const api = {
 	getDraft: (id) => request('GET', `/drafts/${id}`),
 	deleteDraft: (id) => request('DELETE', `/drafts/${id}`),
 
+	// MCP Memory
+	syncDocument: (documentId) => request('POST', '/mcp/sync', { document_id: documentId }),
+
 	// Import / Export
 	exportProject: (id) => BASE + `/projects/${id}/export`,
 	importProject: async (file) => {

@@ -46,6 +46,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /api/inference/action", a.action)
 	mux.HandleFunc("POST /api/inference/chat", a.chat)
 
+	mux.HandleFunc("POST /api/mcp/sync", a.syncDocument)
+
 	return cors(mux)
 }
 

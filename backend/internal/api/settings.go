@@ -40,7 +40,8 @@ func (a *API) updateSettings(w http.ResponseWriter, r *http.Request) {
 			chat_system_prompt = ?,
 			storyline_system_prompt = ?, storyline_complete_prompt = ?,
 			storyline_rewrite_prompt = ?, storyline_expand_prompt = ?,
-			storyline_summarize_prompt = ?
+			storyline_summarize_prompt = ?,
+			mcp_endpoint = ?, mcp_api_key = ?
 		 WHERE id = 1`,
 		s.EditorEndpoint, s.EditorModel, s.EditorAPIKey,
 		s.ChatEndpoint, s.ChatModel, s.ChatAPIKey,
@@ -50,7 +51,8 @@ func (a *API) updateSettings(w http.ResponseWriter, r *http.Request) {
 		s.ChatSystemPrompt,
 		s.StorylineSystemPrompt, s.StorylineCompletePrompt,
 		s.StorylineRewritePrompt, s.StorylineExpandPrompt,
-		s.StorylineSummarizePrompt)
+		s.StorylineSummarizePrompt,
+		s.MCPEndpoint, s.MCPAPIKey)
 	if err != nil {
 		jsonError(w, err, http.StatusInternalServerError)
 		return

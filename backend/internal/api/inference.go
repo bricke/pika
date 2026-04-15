@@ -160,7 +160,8 @@ func (a *API) loadSettings(r *http.Request) (models.Settings, error) {
 		        chat_system_prompt,
 		        storyline_system_prompt, storyline_complete_prompt,
 		        storyline_rewrite_prompt, storyline_expand_prompt,
-		        storyline_summarize_prompt
+		        storyline_summarize_prompt,
+		        mcp_endpoint, mcp_api_key
 		 FROM settings WHERE id = 1`).
 		Scan(&s.EditorEndpoint, &s.EditorModel, &s.EditorAPIKey,
 			&s.ChatEndpoint, &s.ChatModel, &s.ChatAPIKey,
@@ -170,7 +171,8 @@ func (a *API) loadSettings(r *http.Request) (models.Settings, error) {
 			&s.ChatSystemPrompt,
 			&s.StorylineSystemPrompt, &s.StorylineCompletePrompt,
 			&s.StorylineRewritePrompt, &s.StorylineExpandPrompt,
-			&s.StorylineSummarizePrompt)
+			&s.StorylineSummarizePrompt,
+			&s.MCPEndpoint, &s.MCPAPIKey)
 	return s, err
 }
 

@@ -93,6 +93,8 @@ func migrate(db *sql.DB) error {
 		`ALTER TABLE settings ADD COLUMN storyline_rewrite_prompt   TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE settings ADD COLUMN storyline_expand_prompt    TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE settings ADD COLUMN storyline_summarize_prompt TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN mcp_endpoint TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE settings ADD COLUMN mcp_api_key  TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			return err

@@ -19,11 +19,15 @@ type Settings struct {
 	ChatSystemPrompt   string `json:"chat_system_prompt"`
 
 	// Storyline-specific overrides — used when the active document is a storyline
-	StorylineSystemPrompt  string `json:"storyline_system_prompt"`
-	StorylineCompletePrompt string `json:"storyline_complete_prompt"`
-	StorylineRewritePrompt  string `json:"storyline_rewrite_prompt"`
-	StorylineExpandPrompt   string `json:"storyline_expand_prompt"`
+	StorylineSystemPrompt    string `json:"storyline_system_prompt"`
+	StorylineCompletePrompt  string `json:"storyline_complete_prompt"`
+	StorylineRewritePrompt   string `json:"storyline_rewrite_prompt"`
+	StorylineExpandPrompt    string `json:"storyline_expand_prompt"`
 	StorylineSummarizePrompt string `json:"storyline_summarize_prompt"`
+
+	// MCP memory integration (optional — disabled when MCPEndpoint is empty)
+	MCPEndpoint string `json:"mcp_endpoint"`
+	MCPAPIKey   string `json:"mcp_api_key,omitempty"`
 }
 
 type Project struct {

@@ -16,6 +16,7 @@ The AI assists — it never drives. You stay in control of your text at all time
 - **Auto-save** — content saved to disk automatically as you type
 - **Drafts** — manual snapshots you can name and restore
 - **Import / Export** — zip-based, works with or without metadata
+- **Memory sync** — sync documents to a [Mnem-O-Matic](https://github.com/mnemoscene/mnemomatic) MCP server; documents are stored under a namespace derived from the project name
 - **Editable prompts** — tune every AI instruction from settings, with `{{variable}}` template support
 - **OpenAI-compatible** — works with llama-server, Ollama, LM Studio, OpenAI, Anthropic, or any compatible endpoint
 
@@ -65,3 +66,12 @@ Open **Global Settings** from the left panel to configure:
 - **AI prompts** — override the system prompt and per-action instructions; use `{{before}}`, `{{after}}`, `{{selection}}` as template variables
 
 Project-level overrides (name, system prompt, model) are set per project and take precedence over global defaults.
+
+### Memory sync (Mnem-O-Matic)
+
+Open **Global Settings → Memory** to configure:
+
+- **MCP server URL** — the endpoint of your Mnem-O-Matic instance (e.g. `https://host/mcp`)
+- **Bearer token** — optional authentication token
+
+Once configured, a sync button appears in the editor next to the drafts panel. Clicking it pushes the current document to Mnem-O-Matic under a namespace derived from the project name (`pika_<project-slug>`). Empty documents are not synced. The server must have a valid TLS certificate trusted by the host system.

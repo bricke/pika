@@ -7,6 +7,9 @@
 	let chatExpanded = $state(false);
 	let view = $state('editor'); // 'editor' | 'settings'
 
+	// Settings tab
+	let settingsTab = $state('general'); // 'general' | 'models' | 'prompts' | 'memory'
+
 	// Global settings
 	let settings = $state({
 		editor_endpoint: '',
@@ -28,6 +31,8 @@
 		storyline_rewrite_prompt: '',
 		storyline_expand_prompt: '',
 		storyline_summarize_prompt: '',
+		mcp_endpoint: '',
+		mcp_api_key: '',
 	});
 	let settingsSaved = $state(false);
 
@@ -123,6 +128,26 @@
 		if (!confirm('Delete this draft?')) return;
 		await api.deleteDraft(id);
 		drafts = drafts.filter(d => d.id !== id);
+	}
+
+	let syncingToMemory = $state(false);
+
+	async function syncToMemory() {
+		if (!currentDoc || syncingToMemory) return;
+		await saveCurrentDoc();
+		syncingToMemory = true;
+		try {
+			await Promise.all([
+				api.syncDocument(currentDoc.id),
+				new Promise(r => setTimeout(r, 600)),
+			]);
+		} catch (err) {
+			if (!err.message.includes('document is empty')) {
+				alert('Sync failed: ' + err.message);
+			}
+		} finally {
+			syncingToMemory = false;
+		}
 	}
 
 	// Chat
@@ -877,94 +902,116 @@
 						</button>
 					</div>
 
-					<div class="settings-group">
-						<label class="settings-label" for="project-name">Project name</label>
-						<input id="project-name" class="settings-input" type="text" bind:value={projectName} />
+					<div class="settings-tabs">
+						<button class="settings-tab" class:active={settingsTab === 'general'}  onclick={() => settingsTab = 'general'}>General</button>
+						<button class="settings-tab" class:active={settingsTab === 'models'}   onclick={() => settingsTab = 'models'}>Models</button>
+						<button class="settings-tab" class:active={settingsTab === 'prompts'}  onclick={() => settingsTab = 'prompts'}>Prompts</button>
+						<button class="settings-tab" class:active={settingsTab === 'memory'}   onclick={() => settingsTab = 'memory'}>Memory</button>
 					</div>
 
-					<div class="settings-group">
-						<label class="settings-label" for="context-size">Storyline context</label>
-						<select id="context-size" class="settings-input settings-select" bind:value={settings.storyline_context}>
-							<option value="small">Small — 1k tokens</option>
-							<option value="medium">Medium — 2k tokens</option>
-							<option value="large">Large — 4k tokens</option>
-							<option value="full">Full document</option>
-						</select>
-					</div>
-
-					<div class="settings-group">
-						<label class="settings-label" for="theme">Theme</label>
-						<select id="theme" class="settings-input settings-select" bind:value={settings.theme}>
-							<option value="light">Light</option>
-							<option value="dark">Dark</option>
-						</select>
-					</div>
-
-					<div class="settings-group">
-						<div class="settings-label settings-label--section">Editor model</div>
-						<div class="settings-subgroup">
-							<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.editor_endpoint} />
-							<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.editor_model} />
-							<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.editor_api_key} />
+					{#if settingsTab === 'general'}
+						<div class="settings-group">
+							<label class="settings-label" for="project-name">Project name</label>
+							<input id="project-name" class="settings-input" type="text" bind:value={projectName} />
 						</div>
-					</div>
 
-					<div class="settings-group">
-						<div class="settings-label settings-label--section">Chat model</div>
-						<div class="settings-subgroup">
-							<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.chat_endpoint} />
-							<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.chat_model} />
-							<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.chat_api_key} />
+						<div class="settings-group">
+							<label class="settings-label" for="context-size">Storyline context</label>
+							<select id="context-size" class="settings-input settings-select" bind:value={settings.storyline_context}>
+								<option value="small">Small — 1k tokens</option>
+								<option value="medium">Medium — 2k tokens</option>
+								<option value="large">Large — 4k tokens</option>
+								<option value="full">Full document</option>
+							</select>
 						</div>
-					</div>
 
-					<div class="settings-group">
-						<div class="settings-label settings-label--section">Editor &amp; action prompts</div>
-						<p class="settings-hint">
-							Leave a field empty to use the built-in default. Use <code>&#123;&#123;variable&#125;&#125;</code> placeholders to control exactly where text is inserted. If any placeholder is present, only your template is sent — nothing is appended automatically.
-							<br/><strong>Continue:</strong> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code> &nbsp;
-							<strong>Actions:</strong> <code>&#123;&#123;selection&#125;&#125;</code> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code>
-						</p>
-						<div class="settings-subgroup">
-							<label class="settings-label" for="p-editor-system">Editor system prompt</label>
-							<textarea id="p-editor-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant. Continue the text naturally…" bind:value={settings.editor_system_prompt}></textarea>
-							<label class="settings-label" for="p-continue">Continue instruction</label>
-							<textarea id="p-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this text ends:" bind:value={settings.complete_prompt}></textarea>
-							<label class="settings-label" for="p-rewrite">Rewrite instruction</label>
-							<textarea id="p-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following passage, improving clarity and flow…" bind:value={settings.rewrite_prompt}></textarea>
-							<label class="settings-label" for="p-expand">Expand instruction</label>
-							<textarea id="p-expand" class="settings-input settings-textarea" placeholder="Expand the following passage with more detail…" bind:value={settings.expand_prompt}></textarea>
-							<label class="settings-label" for="p-summarize">Summarize instruction</label>
-							<textarea id="p-summarize" class="settings-input settings-textarea" placeholder="Summarize the following passage concisely…" bind:value={settings.summarize_prompt}></textarea>
+						<div class="settings-group">
+							<label class="settings-label" for="theme">Theme</label>
+							<select id="theme" class="settings-input settings-select" bind:value={settings.theme}>
+								<option value="light">Light</option>
+								<option value="dark">Dark</option>
+							</select>
 						</div>
-					</div>
+					{/if}
 
-					<div class="settings-group">
-						<div class="settings-label settings-label--section">Storyline prompts</div>
-						<p class="settings-hint">
-							Used when the active document is a storyline. Falls back to the chapter prompts above if left empty.
-						</p>
-						<div class="settings-subgroup">
-							<label class="settings-label" for="p-sl-system">Editor system prompt</label>
-							<textarea id="p-sl-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant helping plan a story outline…" bind:value={settings.storyline_system_prompt}></textarea>
-							<label class="settings-label" for="p-sl-continue">Continue instruction</label>
-							<textarea id="p-sl-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this storyline ends:" bind:value={settings.storyline_complete_prompt}></textarea>
-							<label class="settings-label" for="p-sl-rewrite">Rewrite instruction</label>
-							<textarea id="p-sl-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following storyline passage…" bind:value={settings.storyline_rewrite_prompt}></textarea>
-							<label class="settings-label" for="p-sl-expand">Expand instruction</label>
-							<textarea id="p-sl-expand" class="settings-input settings-textarea" placeholder="Expand the following storyline beat with more detail…" bind:value={settings.storyline_expand_prompt}></textarea>
-							<label class="settings-label" for="p-sl-summarize">Summarize instruction</label>
-							<textarea id="p-sl-summarize" class="settings-input settings-textarea" placeholder="Summarize the following storyline section concisely…" bind:value={settings.storyline_summarize_prompt}></textarea>
+					{#if settingsTab === 'models'}
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Editor model</div>
+							<div class="settings-subgroup">
+								<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.editor_endpoint} />
+								<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.editor_model} />
+								<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.editor_api_key} />
+							</div>
 						</div>
-					</div>
 
-					<div class="settings-group">
-						<div class="settings-label settings-label--section">Chat prompts</div>
-						<div class="settings-subgroup">
-							<label class="settings-label" for="p-chat-system">Chat system prompt</label>
-							<textarea id="p-chat-system" class="settings-input settings-textarea" placeholder="You are a helpful research assistant." bind:value={settings.chat_system_prompt}></textarea>
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Chat model</div>
+							<div class="settings-subgroup">
+								<input class="settings-input" type="text" placeholder="Endpoint URL" bind:value={settings.chat_endpoint} />
+								<input class="settings-input" type="text" placeholder="Model name" bind:value={settings.chat_model} />
+								<input class="settings-input" type="password" placeholder="API key (optional)" bind:value={settings.chat_api_key} />
+							</div>
 						</div>
-					</div>
+					{/if}
+
+					{#if settingsTab === 'prompts'}
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Chapter prompts</div>
+							<p class="settings-hint">
+								Leave a field empty to use the built-in default. Use <code>&#123;&#123;variable&#125;&#125;</code> placeholders to control exactly where text is inserted. If any placeholder is present, only your template is sent — nothing is appended automatically.
+								<br/><strong>Continue:</strong> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code> &nbsp;
+								<strong>Actions:</strong> <code>&#123;&#123;selection&#125;&#125;</code> <code>&#123;&#123;before&#125;&#125;</code> <code>&#123;&#123;after&#125;&#125;</code>
+							</p>
+							<div class="settings-subgroup">
+								<label class="settings-label" for="p-editor-system">System prompt</label>
+								<textarea id="p-editor-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant. Continue the text naturally…" bind:value={settings.editor_system_prompt}></textarea>
+								<label class="settings-label" for="p-continue">Continue</label>
+								<textarea id="p-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this text ends:" bind:value={settings.complete_prompt}></textarea>
+								<label class="settings-label" for="p-rewrite">Rewrite</label>
+								<textarea id="p-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following passage, improving clarity and flow…" bind:value={settings.rewrite_prompt}></textarea>
+								<label class="settings-label" for="p-expand">Expand</label>
+								<textarea id="p-expand" class="settings-input settings-textarea" placeholder="Expand the following passage with more detail…" bind:value={settings.expand_prompt}></textarea>
+								<label class="settings-label" for="p-summarize">Summarize</label>
+								<textarea id="p-summarize" class="settings-input settings-textarea" placeholder="Summarize the following passage concisely…" bind:value={settings.summarize_prompt}></textarea>
+							</div>
+						</div>
+
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Storyline prompts</div>
+							<p class="settings-hint">Falls back to chapter prompts if left empty.</p>
+							<div class="settings-subgroup">
+								<label class="settings-label" for="p-sl-system">System prompt</label>
+								<textarea id="p-sl-system" class="settings-input settings-textarea" placeholder="You are a creative writing assistant helping plan a story outline…" bind:value={settings.storyline_system_prompt}></textarea>
+								<label class="settings-label" for="p-sl-continue">Continue</label>
+								<textarea id="p-sl-continue" class="settings-input settings-textarea" placeholder="Continue from exactly where this storyline ends:" bind:value={settings.storyline_complete_prompt}></textarea>
+								<label class="settings-label" for="p-sl-rewrite">Rewrite</label>
+								<textarea id="p-sl-rewrite" class="settings-input settings-textarea" placeholder="Rewrite the following storyline passage…" bind:value={settings.storyline_rewrite_prompt}></textarea>
+								<label class="settings-label" for="p-sl-expand">Expand</label>
+								<textarea id="p-sl-expand" class="settings-input settings-textarea" placeholder="Expand the following storyline beat with more detail…" bind:value={settings.storyline_expand_prompt}></textarea>
+								<label class="settings-label" for="p-sl-summarize">Summarize</label>
+								<textarea id="p-sl-summarize" class="settings-input settings-textarea" placeholder="Summarize the following storyline section concisely…" bind:value={settings.storyline_summarize_prompt}></textarea>
+							</div>
+						</div>
+
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Chat prompts</div>
+							<div class="settings-subgroup">
+								<label class="settings-label" for="p-chat-system">System prompt</label>
+								<textarea id="p-chat-system" class="settings-input settings-textarea" placeholder="You are a helpful research assistant." bind:value={settings.chat_system_prompt}></textarea>
+							</div>
+						</div>
+					{/if}
+
+					{#if settingsTab === 'memory'}
+						<div class="settings-group">
+							<div class="settings-label settings-label--section">Mnem-O-Matic</div>
+							<p class="settings-hint">Connect a Mnem-O-Matic MCP server to sync documents to memory. Documents are stored under a namespace derived from the project name. Leave empty to disable.</p>
+							<div class="settings-subgroup">
+								<input class="settings-input" type="text" placeholder="MCP server URL (e.g. https://host/mcp)" bind:value={settings.mcp_endpoint} />
+							<input class="settings-input" type="password" placeholder="Bearer token" bind:value={settings.mcp_api_key} />
+							</div>
+						</div>
+					{/if}
 
 					<div class="settings-actions">
 						<button class="btn-save" onclick={saveSettings}>
@@ -976,6 +1023,22 @@
 		</div>
 
 		<!-- Right panel (drafts) -->
+		<div class="right-panel-outer">
+		{#if currentDoc && settings.mcp_endpoint}
+			<button
+				class="sync-memory-btn"
+				class:syncing={syncingToMemory}
+				onclick={syncToMemory}
+				title={syncingToMemory ? 'Syncing…' : 'Sync to memory'}
+				disabled={syncingToMemory}
+			>
+				<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<polyline points="1 4 1 10 7 10"/>
+					<polyline points="23 20 23 14 17 14"/>
+					<path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 0 1 3.51 15"/>
+				</svg>
+			</button>
+		{/if}
 		<aside class="right-panel" class:expanded={rightPanelExpanded}>
 			{#if rightPanelExpanded}
 				<div class="panel-content">
@@ -1032,6 +1095,7 @@
 				</button>
 			{/if}
 		</aside>
+		</div>
 	</div>
 
 	<!-- Bottom chat panel -->
@@ -1452,6 +1516,29 @@
 		justify-content: space-between;
 	}
 
+	.settings-tabs {
+		display: flex;
+		gap: 2px;
+		border-bottom: 1px solid var(--border);
+		margin-bottom: 4px;
+	}
+
+	.settings-tab {
+		background: none;
+		border: none;
+		padding: 6px 12px;
+		font-size: 0.8rem;
+		font-family: var(--font-ui);
+		color: var(--text-muted);
+		cursor: pointer;
+		border-bottom: 2px solid transparent;
+		margin-bottom: -1px;
+		transition: color 0.15s;
+	}
+
+	.settings-tab:hover { color: var(--text); }
+	.settings-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+
 	.settings-title {
 		font-size: 1.125rem;
 		font-weight: 600;
@@ -1556,6 +1643,49 @@
 	.btn-save:hover { opacity: 0.85; }
 
 	/* Right panel (drafts) */
+	.right-panel-outer {
+		position: relative;
+		display: flex;
+		flex-direction: row;
+		flex-shrink: 0;
+	}
+
+	.sync-memory-btn {
+		position: absolute;
+		top: 8px;
+		left: -52px;
+		z-index: 10;
+		width: 48px;
+		height: 48px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		cursor: pointer;
+		color: var(--text-muted);
+		padding: 0;
+		transition: color 0.15s, opacity 0.15s;
+	}
+
+	.sync-memory-btn:hover {
+		color: var(--text);
+	}
+
+	.sync-memory-btn.syncing {
+		cursor: default;
+	}
+
+	.sync-memory-btn.syncing svg {
+		animation: spin 1s linear infinite;
+	}
+
+	@keyframes spin {
+		from { transform: rotate(0deg); }
+		to   { transform: rotate(360deg); }
+	}
+
 	.right-panel {
 		display: flex;
 		flex-direction: row;
