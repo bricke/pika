@@ -27,7 +27,8 @@ type projectBundle struct {
 }
 
 type bundleDocument struct {
-	FilePath string        `json:"file_path"` // relative to project root, e.g. "chapters/abc.md"
+	FilePath string        `json:"file_path"` // human-readable zip path, e.g. "chapters/Chapter_1.md"
+	wsPath   string        // workspace path for reading (not serialised)
 	Title    string        `json:"title"`
 	Type     string        `json:"type"`
 	Position int           `json:"position"`
@@ -35,7 +36,8 @@ type bundleDocument struct {
 }
 
 type bundleDraft struct {
-	FilePath string `json:"file_path"` // relative to project root, e.g. "drafts/abc/def.md"
+	FilePath string `json:"file_path"` // human-readable zip path
+	wsPath   string // workspace path for reading (not serialised)
 	Title    string `json:"title"`
 }
 
@@ -53,14 +55,6 @@ func (a *API) exportProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := a.db.QueryContext(r.Context(),
-		`SELECT `+documentColumns+` FROM documents WHERE project_id = ? ORDER BY type, position`, id)
-	if err != nil {
-		jsonError(w, err, http.StatusInternalServerError)
-		return
-	}
-	defer rows.Close()
-
 	bundle := projectBundle{
 		Name:             p.Name,
 		SystemPrompt:     p.SystemPrompt,
@@ -71,18 +65,37 @@ func (a *API) exportProject(w http.ResponseWriter, r *http.Request) {
 		ChatModel:        p.ChatModel,
 	}
 
-	// projectRoot is the prefix to strip from workspace paths when zipping.
 	projectRoot := fmt.Sprintf("%d/", id)
+	usedPaths := map[string]int{} // tracks collisions for deduplication
 
-	for rows.Next() {
-		var d models.Document
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Type, &d.Title, &d.FilePath, &d.Position, &d.CreatedAt, &d.UpdatedAt); err != nil {
+	// Collect documents first, closing the cursor before querying drafts.
+	var docs []models.Document
+	{
+		rows, err := a.db.QueryContext(r.Context(),
+			`SELECT `+documentColumns+` FROM documents WHERE project_id = ? ORDER BY type, position`, id)
+		if err != nil {
 			jsonError(w, err, http.StatusInternalServerError)
 			return
 		}
+		for rows.Next() {
+			var d models.Document
+			if err := rows.Scan(&d.ID, &d.ProjectID, &d.Type, &d.Title, &d.FilePath, &d.Position, &d.CreatedAt, &d.UpdatedAt); err != nil {
+				rows.Close()
+				jsonError(w, err, http.StatusInternalServerError)
+				return
+			}
+			docs = append(docs, d)
+		}
+		rows.Close()
+	}
+
+	for _, d := range docs {
+		docFolder := docTypeFolder(d.Type)
+		docZipPath := uniquePath(usedPaths, docFolder+"/"+sanitizeFilename(d.Title)+".md")
 
 		bd := bundleDocument{
-			FilePath: strings.TrimPrefix(d.FilePath, projectRoot),
+			FilePath: docZipPath,
+			wsPath:   strings.TrimPrefix(d.FilePath, projectRoot),
 			Title:    d.Title,
 			Type:     d.Type,
 			Position: d.Position,
@@ -94,6 +107,7 @@ func (a *API) exportProject(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, err, http.StatusInternalServerError)
 			return
 		}
+		docSlug := sanitizeFilename(d.Title)
 		for draftRows.Next() {
 			var dr models.Draft
 			if err := draftRows.Scan(&dr.ID, &dr.DocumentID, &dr.Title, &dr.FilePath, &dr.CreatedAt); err != nil {
@@ -101,8 +115,10 @@ func (a *API) exportProject(w http.ResponseWriter, r *http.Request) {
 				jsonError(w, err, http.StatusInternalServerError)
 				return
 			}
+			draftZipPath := uniquePath(usedPaths, "drafts/"+docSlug+"/"+sanitizeFilename(dr.Title)+".md")
 			bd.Drafts = append(bd.Drafts, bundleDraft{
-				FilePath: strings.TrimPrefix(dr.FilePath, projectRoot),
+				FilePath: draftZipPath,
+				wsPath:   strings.TrimPrefix(dr.FilePath, projectRoot),
 				Title:    dr.Title,
 			})
 		}
@@ -140,19 +156,30 @@ func buildZip(ws *workspace.Workspace, projectID int64, bundle projectBundle) ([
 
 	projectRoot := fmt.Sprintf("%d/", projectID)
 
-	// Write all document and draft files
+	// Write all document and draft files using wsPath for reading, FilePath for zip entry.
 	for _, doc := range bundle.Documents {
-		if err := addFileToZip(zw, ws, projectRoot+doc.FilePath, doc.FilePath); err != nil {
+		wsPath := doc.wsPath
+		if wsPath == "" {
+			wsPath = doc.FilePath // fallback for import-roundtrip bundles
+		}
+		if err := addFileToZip(zw, ws, projectRoot+wsPath, doc.FilePath); err != nil {
 			return nil, err
 		}
 		for _, draft := range doc.Drafts {
-			if err := addFileToZip(zw, ws, projectRoot+draft.FilePath, draft.FilePath); err != nil {
+			draftWsPath := draft.wsPath
+			if draftWsPath == "" {
+				draftWsPath = draft.FilePath
+			}
+			if err := addFileToZip(zw, ws, projectRoot+draftWsPath, draft.FilePath); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	return buf.Bytes(), zw.Close()
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func addFileToZip(zw *zip.Writer, ws *workspace.Workspace, wsPath, zipPath string) error {
@@ -368,8 +395,33 @@ func titleFromFilename(filename string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
+func docTypeFolder(docType string) string {
+	switch docType {
+	case "storyline":
+		return "storyline"
+	case "character":
+		return "characters"
+	default:
+		return "chapters"
+	}
+}
+
+// uniquePath returns path, appending _2, _3, … if it has already been used.
+func uniquePath(used map[string]int, path string) string {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	n := used[path]
+	used[path] = n + 1
+	if n == 0 {
+		return path
+	}
+	candidate := fmt.Sprintf("%s_%d%s", base, n+1, ext)
+	used[candidate]++
+	return candidate
+}
+
 func sanitizeFilename(name string) string {
-	r := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "*", "-", "?", "-", `"`, "-", "<", "-", ">", "-", "|", "-")
+	r := strings.NewReplacer("/", "-", "\\", "-", ":", "-", "*", "-", "?", "-", `"`, "-", "<", "-", ">", "-", "|", "-", " ", "_")
 	result := r.Replace(name)
 	if result == "" {
 		return "project"

@@ -244,6 +244,44 @@
 		}
 	}
 
+	async function exportProject(proj) {
+		try {
+			const res = await fetch(api.exportProject(proj.id));
+			if (!res.ok) { alert('Export failed: HTTP ' + res.status); return; }
+			const blob = await res.blob();
+			const url = URL.createObjectURL(blob);
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = proj.name.replace(/\s+/g, '_') + '.zip';
+			document.body.appendChild(a);
+			a.click();
+			document.body.removeChild(a);
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		} catch (err) {
+			alert('Export error: ' + err.message);
+		}
+	}
+
+	let importFileInput = $state(null);
+
+	function triggerImport() {
+		importFileInput?.click();
+	}
+
+	async function handleImportFile(e) {
+		const file = e.target.files?.[0];
+		if (!file) return;
+		e.target.value = '';
+		try {
+			const proj = await api.importProject(file);
+			allProjects = [...allProjects, proj];
+			projectMenuOpen = false;
+			await switchProject(proj);
+		} catch (err) {
+			alert('Import failed: ' + err.message);
+		}
+	}
+
 	// --- Settings ---
 
 	async function saveSettings() {
@@ -648,13 +686,19 @@
 	</div>
 {/if}
 
+<!-- Hidden file input for project import -->
+<input type="file" accept=".zip" style="display:none" bind:this={importFileInput} onchange={handleImportFile} />
+
 <!-- Project switcher menu -->
 {#if projectMenuOpen}
 	<div class="project-menu" style="left: {projectMenuPos.x}px; top: {projectMenuPos.y}px; min-width: {projectMenuPos.width}px">
 		{#each allProjects as p (p.id)}
-			<div class="project-menu-item" class:active={p.id === project?.id} onclick={() => switchProject(p)}>
-				<span class="project-menu-name">{p.name}</span>
-				<button class="project-menu-delete" title="Delete project" onclick={(e) => { e.stopPropagation(); deleteProject(p.id); }}>×</button>
+			<div class="project-menu-row">
+				<div class="project-menu-item" class:active={p.id === project?.id} onclick={() => switchProject(p)}>
+					<span class="project-menu-name">{p.name}</span>
+				</div>
+				<button class="project-menu-action" title="Export project" onclick={() => exportProject(p)}>↓</button>
+				<button class="project-menu-delete" title="Delete project" onclick={() => deleteProject(p.id)}>×</button>
 			</div>
 		{/each}
 		<div class="project-menu-divider"></div>
@@ -673,6 +717,9 @@
 		{:else}
 			<div class="project-menu-item project-menu-item--new" onclick={() => creatingProject = true}>
 				+ New project
+			</div>
+			<div class="project-menu-item project-menu-item--new" onclick={triggerImport}>
+				↑ Import project
 			</div>
 		{/if}
 	</div>
@@ -1829,19 +1876,28 @@
 		padding: 4px 0;
 	}
 
+	.project-menu-row {
+		display: flex;
+		align-items: center;
+		padding-right: 6px;
+		transition: background 0.15s;
+	}
+
+	.project-menu-row:hover { background: var(--border); }
+
 	.project-menu-item {
 		display: flex;
 		align-items: center;
+		flex: 1;
 		gap: 6px;
 		padding: 8px 12px;
 		font-size: 0.875rem;
 		cursor: pointer;
 		color: var(--text);
 		font-family: var(--font-ui);
-		transition: background 0.15s;
+		min-width: 0;
 	}
 
-	.project-menu-item:hover { background: var(--border); }
 	.project-menu-item.active { font-weight: 600; }
 
 	.project-menu-name {
@@ -1851,6 +1907,7 @@
 		white-space: nowrap;
 	}
 
+	.project-menu-action,
 	.project-menu-delete {
 		display: none;
 		background: none;
@@ -1865,7 +1922,10 @@
 		transition: color 0.15s;
 	}
 
-	.project-menu-item:hover .project-menu-delete { display: block; }
+	.project-menu-row:hover .project-menu-action,
+	.project-menu-row:hover .project-menu-delete { display: block; }
+
+	.project-menu-action:hover,
 	.project-menu-delete:hover { color: var(--text); }
 
 	.project-menu-divider {

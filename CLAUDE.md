@@ -33,12 +33,13 @@ Drafts are explicit user saves, not automatic versioning. Storyline and characte
   - All document types support create / delete (with confirmation) / switch
   - Multiple storylines supported (list with `+`, same as chapters/characters)
   - Character documents auto-rename from the first non-empty line of content
+- **Right panel** (collapsible): draft management per document — save named drafts, restore, delete; auto-loads when switching documents; collapses when opening settings
 - **Bottom chat panel** (collapsible): independent AI chat, ephemeral history; resizable via drag handle at top
-  - **Doc injection**: type `{{chapter_N}}` or `{{storyline_N}}` in chat input to inject document content; the placeholder is resolved to full content before sending to AI, but displayed as-is in the chat bubble
-- **Floating toolbar**: appears on text selection → Rewrite, Expand, Summarize, Continue
-  - AI results shown in a non-destructive suggestion panel (Accept / Discard), aligned to editor column width
+  - **Doc injection**: `{{chapter_N}}`, `{{storyline_N}}`, or `{{character_name}}` (slug: title lowercased, spaces→underscores) — resolved to full content before sending to AI, displayed as-is in chat bubble
+- **Floating toolbar**: appears on text selection → Rewrite, Expand, Summarize
+  - AI results shown in a non-destructive suggestion panel (Accept / Discard), aligned to editor column width; grows up to 18 lines, capped by available viewport space; autoscrolls while streaming
   - `savedRange` is stored outside Svelte `$state` — DOM `Range` objects break when proxied
-- **Continuation**: Ctrl+Enter or toolbar button, streams inline at cursor
+- **Continuation**: Ctrl+Enter only, streams inline at cursor
 - **Theme**: light / dark
 
 ## Settings Hierarchy
@@ -108,7 +109,7 @@ backend/
         ├── api.go                    — router, CORS
         ├── projects.go               — project CRUD
         ├── documents.go              — document CRUD
-        ├── drafts.go                 — draft CRUD
+        ├── drafts.go                 — draft CRUD (list, create, getDraft, delete; getDraft reads content from disk)
         ├── transfer.go               — import/export
         ├── settings.go               — global settings CRUD
         ├── inference.go              — complete/action/chat handlers, prompt builders, template vars; `pickPrompt` and `resolveSystemPrompt` helpers for doc-type dispatch

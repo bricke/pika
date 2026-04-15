@@ -41,6 +41,16 @@ export const api = {
 
 	// Import / Export
 	exportProject: (id) => BASE + `/projects/${id}/export`,
+	importProject: async (file) => {
+		const form = new FormData();
+		form.append('file', file);
+		const res = await fetch(BASE + '/projects/import', { method: 'POST', body: form });
+		if (!res.ok) {
+			const err = await res.json().catch(() => ({ error: res.statusText }));
+			throw new Error(err.error || res.statusText);
+		}
+		return res.json();
+	},
 };
 
 /**
