@@ -340,7 +340,7 @@ func (a *API) createProjectFromBundle(r *http.Request, bundle projectBundle, fil
 
 	res, err := a.db.ExecContext(r.Context(),
 		`INSERT INTO projects (name, system_prompt, storyline_context, editor_endpoint, editor_model, editor_api_key, chat_endpoint, chat_model, chat_api_key)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`,
+		 VALUES (?, ?, ?, ?, ?, '', ?, ?, '')`,
 		bundle.Name, bundle.SystemPrompt, bundle.StorylineContext,
 		bundle.EditorEndpoint, bundle.EditorModel,
 		bundle.ChatEndpoint, bundle.ChatModel)
