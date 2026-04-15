@@ -16,7 +16,7 @@ The AI assists — it never drives. You stay in control of your text at all time
 - **Auto-save** — content saved to disk automatically as you type
 - **Drafts** — manual snapshots you can name and restore
 - **Import / Export** — zip-based, works with or without metadata
-- **Memory sync** — sync documents to a [Mnem-O-Matic](https://github.com/mnemoscene/mnemomatic) MCP server; documents are stored under a namespace derived from the project name
+- **Memory sync** — sync documents to a [Mnem-O-Matic](https://github.com/integratedcomputersolutions/mnem-o-matic) MCP server; documents are stored under a namespace derived from the project name
 - **Editable prompts** — tune every AI instruction from settings, with `{{variable}}` template support
 - **OpenAI-compatible** — works with llama-server, Ollama, LM Studio, OpenAI, Anthropic, or any compatible endpoint
 
