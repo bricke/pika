@@ -1,5 +1,6 @@
 # Pika
 
+[![CI](https://github.com/bricke/pika/actions/workflows/ci.yml/badge.svg)](https://github.com/bricke/pika/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Minimalistic AI-assisted editor for creative writing. Locally run, web-based, single-user.
