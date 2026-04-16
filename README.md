@@ -26,6 +26,13 @@ The AI assists — it never drives. You stay in control of your text at all time
 - **Frontend**: SvelteKit
 - **Storage**: SQLite for metadata, `.md` files on disk for content
 
+## Requirements
+
+**Ubuntu/Debian:**
+```bash
+sudo apt install golang nodejs npm
+```
+
 ## Getting Started
 
 ```bash
