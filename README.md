@@ -1,5 +1,7 @@
 # Pika
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Minimalistic AI-assisted editor for creative writing. Locally run, web-based, single-user.
 
 The AI assists — it never drives. You stay in control of your text at all times.
@@ -88,3 +90,7 @@ Open **Global Settings → Memory** to configure:
 - **Bearer token** — optional authentication token
 
 Once configured, a sync button appears in the editor next to the drafts panel. Clicking it pushes the current document to Mnem-O-Matic under a namespace derived from the project name (`pika_<project-slug>`). Empty documents are not synced. The server must have a valid TLS certificate trusted by the host system.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
