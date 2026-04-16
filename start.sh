@@ -24,6 +24,7 @@ trap cleanup INT TERM
 
 # Start frontend (blocks until Ctrl+C)
 cd "$ROOT/frontend"
+npm install --silent
 npm run dev &
 FRONTEND_PID=$!
 
