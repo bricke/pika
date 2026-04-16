@@ -11,7 +11,7 @@ Built for personal use and open-sourced because good tools should be shared.
 
 ## Features
 
-- **Plain editor** — distraction-free `contenteditable`, no heavy editor framework
+- **Plain editor** — distraction-free, no formatting options, no heavy editor framework
 - **Chapters, storylines, characters** — organise your project with multiple documents of each type
 - **Inline AI continuation** — Ctrl+Enter streams text directly at the cursor
 - **Selection actions** — select any text to Rewrite, Expand, or Summarize via a floating toolbar; results appear in a non-destructive panel before you accept or discard
