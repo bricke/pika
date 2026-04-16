@@ -15,6 +15,7 @@ frontend/build/
 
 # Workspace data
 pika/
+!backend/cmd/pika/
 
 # OS
 .DS_Store
