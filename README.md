@@ -3,9 +3,9 @@
 [![CI](https://github.com/bricke/pika/actions/workflows/ci.yml/badge.svg)](https://github.com/bricke/pika/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Minimalistic AI-assisted editor for creative writing. Locally run, web-based, single-user.
+Pika is a minimal, web-based AI-assisted editor for writers who want to stay in control of their text. It runs locally, stores everything on your machine, and keeps AI in a supporting role — available when you need it, out of the way when you don't.
 
-The AI assists — it never drives. You stay in control of your text at all times.
+Built for personal use and open-sourced because good tools should be shared.
 
 ![Pika screenshot](assets/pika-screen.png)
 
