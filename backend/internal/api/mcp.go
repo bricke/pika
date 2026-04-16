@@ -192,7 +192,7 @@ func (a *API) syncDocument(w http.ResponseWriter, r *http.Request) {
 	result, err := sess.rpc("tools/call", map[string]any{
 		"name": "store_document",
 		"arguments": map[string]any{
-			"namespace":   "pika_" + slugify(projectName),
+			"namespace":   slugify(projectName),
 			"title":       doc.Title,
 			"content":     content,
 			"description": fmt.Sprintf("%s document", doc.Type),
