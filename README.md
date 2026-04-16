@@ -28,9 +28,15 @@ The AI assists — it never drives. You stay in control of your text at all time
 
 ## Requirements
 
-**Ubuntu/Debian:**
+- Go 1.21+
+- Node.js 20.19+ and npm
+
+**Ubuntu/Debian** (system packages are often too old for Node — use nvm instead):
 ```bash
-sudo apt install golang nodejs npm
+sudo apt install golang
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+source ~/.bashrc
+nvm install 22
 ```
 
 ## Getting Started
