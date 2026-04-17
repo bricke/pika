@@ -90,7 +90,7 @@ Open **Global Settings → Memory** to configure:
 - **MCP server URL** — the endpoint of your Mnem-O-Matic instance (e.g. `https://host/mcp`)
 - **Bearer token** — optional authentication token
 
-Once configured, a sync button appears in the editor next to the drafts panel. Clicking it pushes the current document to Mnem-O-Matic under a namespace derived from the project name (`pika_<project-slug>`). Empty documents are not synced. The server must have a valid TLS certificate trusted by the host system.
+Once configured, a sync button appears in the editor next to the drafts panel. Clicking it pushes the current document to Mnem-O-Matic under a namespace derived from the project name (the project-slug). Empty documents are not synced. The server must have a valid TLS certificate trusted by the host system.
 
 ## License
 
