@@ -31,7 +31,7 @@ Built for personal use and open-sourced because good tools should be shared.
 
 ## Requirements
 
-- Go 1.21+
+- Go 1.25+
 - Node.js 20.19+ and npm
 
 **Ubuntu/Debian** (system packages are often too old for Node — use nvm instead):
